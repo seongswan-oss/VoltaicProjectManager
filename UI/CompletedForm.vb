@@ -107,8 +107,8 @@ Public Class CompletedForm
         UiKit.AddTextColumn(gridCompletions, "날짜", 1, 86)
         UiKit.AddTextColumn(gridCompletions, "처리한 사람", 1, 90)
         UiKit.AddTextColumn(gridCompletions, "남은 할 일", 35)
-        UiKit.AddTextColumn(gridCompletions, "메모", 35)
-        UiKit.AddTextColumn(gridCompletions, "그때 상태", 30)
+        UiKit.AddTextColumn(gridCompletions, "메모", 25)
+        UiKit.AddTextColumn(gridCompletions, "그때 상태", 40)
 
         UiKit.AddTextColumn(gridLogs, "날짜", 1, 86)
         UiKit.AddTextColumn(gridLogs, "업무", 22)

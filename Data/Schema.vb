@@ -7,7 +7,7 @@
 Public Module Schema
 
     ''' <summary>이 프로그램이 아는 최신 구조 버전.</summary>
-    Public Const LatestVersion As Integer = 3
+    Public Const LatestVersion As Integer = 4
 
     ''' <summary>version - 1 에서 version 으로 올리는 SQL.</summary>
     Public Function StepSql(version As Integer) As String
@@ -15,6 +15,7 @@ Public Module Schema
             Case 1 : Return V1()
             Case 2 : Return V2()
             Case 3 : Return V3()
+            Case 4 : Return V4()
             Case Else
                 Throw New ArgumentOutOfRangeException(NameOf(version), $"알 수 없는 DB 구조 버전: {version}")
         End Select
@@ -386,6 +387,92 @@ BEGIN SELECT RAISE(ABORT, '완료 기록은 고칠 수 없습니다.'); END;
 CREATE TRIGGER TR_ProjectCompletions_NoDelete BEFORE DELETE ON ProjectCompletions
 WHEN {NoMove}
 BEGIN SELECT RAISE(ABORT, '완료 기록은 지울 수 없습니다.'); END;
+"
+    End Function
+
+    ' ------------------------------------------------------------------
+    ' 버전 4: 할 일 변경 이력 (등록·수정·체크·해제·삭제를 DB 트리거가 자동 기록)
+    '  - 처리한 사람·사유·PC 사용자는 업무 로그와 같은 방식(AppState)
+    '  - 처리한 사람을 따로 적지 않은 체크는 체크한 사람을 처리한 사람으로 본다
+    '  - 이력은 고치거나 지울 수 없다 (완료 DB 이동 때만 예외)
+    ' ------------------------------------------------------------------
+    Private Function V4() As String
+        Const Editor As String = "(SELECT CAST(Value AS INTEGER) FROM AppState WHERE Key = 'EditorContactId')"
+        Const Pc As String = "(SELECT Value FROM AppState WHERE Key = 'PcUser')"
+        Const Reason As String = "(SELECT Value FROM AppState WHERE Key = 'EditReason')"
+        Return $"
+CREATE TABLE TodoHistory (
+    Id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    TodoId        INTEGER NOT NULL,
+    ProjectId     INTEGER NOT NULL,
+    Action        TEXT NOT NULL CHECK (Action IN ('등록', '수정', '체크', '해제', '삭제')),
+    ChangedAt     TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    ByContactId   INTEGER,
+    ByName        TEXT,
+    PcUser        TEXT,
+    Reason        TEXT,
+    OldText       TEXT,
+    OldIsDone     INTEGER,
+    OldDoneAt     TEXT,
+    OldDoneByName TEXT,
+    NewText       TEXT,
+    NewIsDone     INTEGER,
+    NewDoneAt     TEXT,
+    NewDoneByName TEXT
+);
+CREATE INDEX IX_TodoHistory_Project ON TodoHistory(ProjectId, ChangedAt);
+CREATE INDEX IX_TodoHistory_Todo    ON TodoHistory(TodoId);
+
+INSERT INTO TodoHistory (TodoId, ProjectId, Action, ChangedAt, Reason, NewText, NewIsDone, NewDoneAt, NewDoneByName)
+SELECT Id, ProjectId, '등록', datetime('now', 'localtime'), '구조 v4 업그레이드 때 그 시점 상태로 기록',
+       Text, IsDone, DoneAt, DoneByName
+FROM Todos;
+
+CREATE TRIGGER TR_Todos_History_Insert AFTER INSERT ON Todos
+WHEN {NoMove}
+BEGIN
+    INSERT INTO TodoHistory (TodoId, ProjectId, Action, ByContactId, ByName, PcUser, Reason,
+                             NewText, NewIsDone, NewDoneAt, NewDoneByName)
+    VALUES (NEW.Id, NEW.ProjectId, '등록',
+            {Editor}, (SELECT Name FROM Contacts WHERE Id = {Editor}), {Pc}, {Reason},
+            NEW.Text, NEW.IsDone, NEW.DoneAt, NEW.DoneByName);
+END;
+
+CREATE TRIGGER TR_Todos_History_Update AFTER UPDATE ON Todos
+WHEN {NoMove}
+     AND (OLD.Text IS NOT NEW.Text OR OLD.IsDone IS NOT NEW.IsDone
+          OR OLD.DoneAt IS NOT NEW.DoneAt OR OLD.DoneByContactId IS NOT NEW.DoneByContactId)
+BEGIN
+    INSERT INTO TodoHistory (TodoId, ProjectId, Action, ByContactId, ByName, PcUser, Reason,
+                             OldText, OldIsDone, OldDoneAt, OldDoneByName,
+                             NewText, NewIsDone, NewDoneAt, NewDoneByName)
+    VALUES (NEW.Id, NEW.ProjectId,
+            CASE WHEN OLD.Text IS NEW.Text AND OLD.IsDone = 0 AND NEW.IsDone = 1 THEN '체크'
+                 WHEN OLD.Text IS NEW.Text AND OLD.IsDone = 1 AND NEW.IsDone = 0 THEN '해제'
+                 ELSE '수정' END,
+            COALESCE({Editor}, NEW.DoneByContactId),
+            (SELECT Name FROM Contacts WHERE Id = COALESCE({Editor}, NEW.DoneByContactId)),
+            {Pc}, {Reason},
+            OLD.Text, OLD.IsDone, OLD.DoneAt, OLD.DoneByName,
+            NEW.Text, NEW.IsDone, NEW.DoneAt, NEW.DoneByName);
+END;
+
+CREATE TRIGGER TR_Todos_History_Delete AFTER DELETE ON Todos
+WHEN {NoMove}
+BEGIN
+    INSERT INTO TodoHistory (TodoId, ProjectId, Action, ByContactId, ByName, PcUser, Reason,
+                             OldText, OldIsDone, OldDoneAt, OldDoneByName)
+    VALUES (OLD.Id, OLD.ProjectId, '삭제',
+            {Editor}, (SELECT Name FROM Contacts WHERE Id = {Editor}), {Pc}, {Reason},
+            OLD.Text, OLD.IsDone, OLD.DoneAt, OLD.DoneByName);
+END;
+
+CREATE TRIGGER TR_TodoHistory_NoUpdate BEFORE UPDATE ON TodoHistory
+BEGIN SELECT RAISE(ABORT, '할 일 변경 이력은 고칠 수 없습니다.'); END;
+
+CREATE TRIGGER TR_TodoHistory_NoDelete BEFORE DELETE ON TodoHistory
+WHEN {NoMove}
+BEGIN SELECT RAISE(ABORT, '할 일 변경 이력은 지울 수 없습니다.'); END;
 "
     End Function
 

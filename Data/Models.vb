@@ -256,6 +256,7 @@ Public Class TodoLine
     Public Property DoneAt As String = ""
     Public Property DoneByName As String = ""
     Public Property AddedInChange As String = ""
+    Public Property DoneByContactId As Long
 End Class
 
 Public Class DesignChangeLine

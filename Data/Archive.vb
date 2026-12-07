@@ -16,7 +16,7 @@ Public Module Archive
 
     ''' <summary>프로젝트와 함께 옮기는 표 (넣는 순서 = 외래키 순서).</summary>
     Private ReadOnly MovedTables As String() = {
-        "Projects", "DesignChanges", "Tasks", "TaskLogs", "TaskLogHistory", "Revisions", "Todos",
+        "Projects", "DesignChanges", "Tasks", "TaskLogs", "TaskLogHistory", "Revisions", "Todos", "TodoHistory",
         "ProjectMembers", "ProjectCompanies", "ProjectFolders", "ProjectStatusHistory", "ProjectCompletions"}
 
     ''' <summary>표 이름 → 그 프로젝트의 줄을 고르는 조건 ({0} = DB 별칭).</summary>
@@ -106,9 +106,10 @@ ON CONFLICT(Id) {ctAction};"
             If before > 0 Then summary.Append($"{t} {before} · ")
         Next
 
-        ' 3) 원본 지우기 (변경 이력은 외래키가 없어 먼저 직접 지움, 나머지는 프로젝트 삭제로 함께 지워짐)
+        ' 3) 원본 지우기 (변경 이력 두 표는 외래키가 없어 먼저 직접 지움, 나머지는 프로젝트 삭제로 함께 지워짐)
         Dim historyFilter = String.Format(RowFilter("TaskLogHistory"), src)
         ExecP(c, tx, $"DELETE FROM {src}.TaskLogHistory WHERE {historyFilter};", projectId)
+        ExecP(c, tx, $"DELETE FROM {src}.TodoHistory WHERE ProjectId = $p;", projectId)
         ExecP(c, tx, $"DELETE FROM {src}.Projects WHERE Id = $p;", projectId)
         For Each t As String In MovedTables
             If Count(c, tx, src, t, projectId) <> 0 Then

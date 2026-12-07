@@ -610,12 +610,14 @@ Public Class MainForm
         gridTodos.Anchor = AnchorStyles.Left Or AnchorStyles.Right
         gridTodos.ScrollBars = ScrollBars.None
         AddHandler gridTodos.CellContentClick, AddressOf OnTodoClick
+        AddHandler gridTodos.CellDoubleClick, AddressOf OnTodoDoubleClick
         Return gridTodos
     End Function
 
     Private Function BuildTodoHead() As Control
         Dim head As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False}
         head.Controls.Add(UiKit.SectionLabel("할 일"))
+        head.Controls.Add(New Label With {.Text = "더블클릭하면 수정 · 이력", .AutoSize = True, .ForeColor = UiKit.Muted, .Margin = New Padding(8, 13, 0, 0)})
         Dim b = UiKit.MakeButton("+ 할 일 추가", AddressOf OnAddTodo)
         b.Margin = New Padding(12, 8, 0, 0)
         head.Controls.Add(b)
@@ -660,12 +662,26 @@ Public Class MainForm
         End Try
     End Sub
 
+    Private Sub OnTodoDoubleClick(sender As Object, e As DataGridViewCellEventArgs)
+        If e.RowIndex < 0 OrElse e.ColumnIndex = colTodoCheck.Index Then Return
+        Dim t = TryCast(gridTodos.Rows(e.RowIndex).Tag, TodoLine)
+        If t Is Nothing Then Return
+        If inChange Then statusText.Text = "설계변경 중에는 할 일을 고치거나 지울 수 없습니다. 남은 할 일의 완료 체크만 됩니다." : Return
+        Using f As New TodoEditForm(currentProjectId, currentTitle, t, people)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                ShowDetail(currentProjectId)
+                statusText.Text = "할 일을 처리했습니다. 변경 이력에 남았습니다."
+            End If
+        End Using
+    End Sub
+
     Private Sub OnAddTodo(sender As Object, e As EventArgs)
         If currentProjectId = 0 Then Return
         Using f As New TaskAddForm("할 일 추가", "할 일 *", False)
             If f.ShowDialog(Me) = DialogResult.OK Then
                 Try
-                    Repo.AddTodo(currentProjectId, f.TaskTitle)
+                    Dim adder = TryCast(cboTodoBy.SelectedItem, ContactItem)
+                    Repo.AddTodo(currentProjectId, f.TaskTitle, If(adder Is Nothing, 0L, adder.Id))
                     ShowDetail(currentProjectId)
                     statusText.Text = "할 일을 추가했습니다."
                 Catch ex As Exception

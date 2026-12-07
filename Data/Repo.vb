@@ -948,7 +948,7 @@ ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, co.Kind, co.Name;")
         Dim list As New List(Of TodoLine)
         Using c = OpenDb(dbPath)
             Using k = NewCmd(c, "
-SELECT t.Id, t.Text, t.IsDone, t.DoneAt, t.DoneByName, dc.ChangeNo
+SELECT t.Id, t.Text, t.IsDone, t.DoneAt, t.DoneByName, dc.ChangeNo, t.DoneByContactId
 FROM Todos t LEFT JOIN DesignChanges dc ON dc.Id = t.DesignChangeId
 WHERE t.ProjectId = $p ORDER BY t.SortOrder, t.Id;")
                 Param(k, "$p", projectId)
@@ -956,7 +956,8 @@ WHERE t.ProjectId = $p ORDER BY t.SortOrder, t.Id;")
                     While r.Read()
                         list.Add(New TodoLine With {
                             .Id = r.GetInt64(0), .Text = Txt(r, 1), .IsDone = (r.GetInt64(2) = 1),
-                            .DoneAt = Txt(r, 3), .DoneByName = Txt(r, 4), .AddedInChange = Txt(r, 5)})
+                            .DoneAt = Txt(r, 3), .DoneByName = Txt(r, 4), .AddedInChange = Txt(r, 5),
+                            .DoneByContactId = If(r.IsDBNull(6), 0L, r.GetInt64(6))})
                     End While
                 End Using
             End Using
@@ -964,16 +965,20 @@ WHERE t.ProjectId = $p ORDER BY t.SortOrder, t.Id;")
         Return list
     End Function
 
-    ''' <summary>할 일 추가. 설계변경 중이면 그 설계변경 표시가 붙는다.</summary>
-    Public Sub AddTodo(projectId As Long, text As String)
+    Public Sub AddTodo(projectId As Long, text As String, editorId As Long)
         Using c = Database.Open(AppInfo.ProjectsDb)
-            Using k = NewCmd(c, "
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, editorId, "")
+                Using k = NewCmd(c, "
 INSERT INTO Todos (ProjectId, Text, SortOrder, DesignChangeId)
 VALUES ($p, $t, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Todos WHERE ProjectId = $p),
-        (SELECT Id FROM DesignChanges WHERE ProjectId = $p AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1));")
-                Param(k, "$p", projectId)
-                Param(k, "$t", text.Trim())
-                k.ExecuteNonQuery()
+        (SELECT Id FROM DesignChanges WHERE ProjectId = $p AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1));", tx)
+                    Param(k, "$p", projectId)
+                    Param(k, "$t", text.Trim())
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
             End Using
         End Using
     End Sub
@@ -981,17 +986,117 @@ VALUES ($p, $t, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Todos WHERE Projec
     ''' <summary>완료 체크 (날짜·체크한 사람 기록) 또는 해제. 완료 프로젝트는 설계변경 중 체크만 DB가 허용한다.</summary>
     Public Sub SetTodoDone(todoId As Long, done As Boolean, editorId As Long, doneDate As String)
         Using c = Database.Open(AppInfo.ProjectsDb)
-            Dim sql = If(done,
-                "UPDATE Todos SET IsDone = 1, DoneAt = $d, DoneByContactId = $e, DoneByName = (SELECT Name FROM Contacts WHERE Id = $e) WHERE Id = $id;",
-                "UPDATE Todos SET IsDone = 0, DoneAt = NULL, DoneByContactId = NULL, DoneByName = NULL WHERE Id = $id;")
-            Using k = NewCmd(c, sql)
-                Param(k, "$id", todoId)
-                Param(k, "$e", editorId)
-                Param(k, "$d", doneDate)
-                k.ExecuteNonQuery()
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, editorId, "")
+                Dim sql = If(done,
+                    "UPDATE Todos SET IsDone = 1, DoneAt = $d, DoneByContactId = $e, DoneByName = (SELECT Name FROM Contacts WHERE Id = $e) WHERE Id = $id;",
+                    "UPDATE Todos SET IsDone = 0, DoneAt = NULL, DoneByContactId = NULL, DoneByName = NULL WHERE Id = $id;")
+                Using k = NewCmd(c, sql, tx)
+                    Param(k, "$id", todoId)
+                    Param(k, "$e", editorId)
+                    Param(k, "$d", doneDate)
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
             End Using
         End Using
     End Sub
+
+    ''' <summary>할 일 수정 (내용·완료 여부·완료일·체크한 사람). 변경 이력은 트리거가 남긴다.</summary>
+    Public Sub UpdateTodo(todoId As Long, text As String, isDone As Boolean, doneDate As String, doneById As Long,
+                          editorId As Long, reason As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, editorId, reason)
+                Using k = NewCmd(c, "
+UPDATE Todos
+SET Text = $t,
+    IsDone = $done,
+    DoneAt = CASE WHEN $done = 1 THEN $d END,
+    DoneByContactId = CASE WHEN $done = 1 AND $by <> 0 THEN $by END,
+    DoneByName = CASE WHEN $done = 1 AND $by <> 0 THEN (SELECT Name FROM Contacts WHERE Id = $by) END
+WHERE Id = $id;", tx)
+                    Param(k, "$id", todoId)
+                    Param(k, "$t", text.Trim())
+                    Param(k, "$done", If(isDone, 1, 0))
+                    Param(k, "$d", doneDate)
+                    Param(k, "$by", doneById)
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
+
+    Public Sub DeleteTodo(todoId As Long, editorId As Long, reason As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, editorId, reason)
+                Using k = NewCmd(c, "DELETE FROM Todos WHERE Id = $id;", tx)
+                    Param(k, "$id", todoId)
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>할 일 변경 이력 (최신순). todoId = 0 이면 프로젝트 전체 (삭제된 할 일 포함).</summary>
+    Public Function ListTodoHistory(projectId As Long, todoId As Long, Optional dbPath As String = "") As List(Of HistoryLine)
+        Dim list As New List(Of HistoryLine)
+        Using c = OpenDb(dbPath)
+            Using k = NewCmd(c, "
+SELECT TodoId, ChangedAt, Action, ByName, PcUser, Reason,
+       OldText, OldIsDone, OldDoneAt, OldDoneByName,
+       NewText, NewIsDone, NewDoneAt, NewDoneByName
+FROM TodoHistory
+WHERE ProjectId = $p AND ($t = 0 OR TodoId = $t)
+ORDER BY ChangedAt DESC, Id DESC;")
+                Param(k, "$p", projectId)
+                Param(k, "$t", todoId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        Dim h As New HistoryLine With {
+                            .TaskLogId = r.GetInt64(0), .ChangedAt = Txt(r, 1), .Action = Txt(r, 2),
+                            .ByName = Txt(r, 3), .PcUser = Txt(r, 4), .Reason = Txt(r, 5)}
+                        Dim oldVals = {Txt(r, 6), DoneWord(Txt(r, 7)), Txt(r, 8), Txt(r, 9)}
+                        Dim newVals = {Txt(r, 10), DoneWord(Txt(r, 11)), Txt(r, 12), Txt(r, 13)}
+                        h.Changes = DescribeTodoChange(h.Action, oldVals, newVals)
+                        list.Add(h)
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    Private Function DoneWord(v As String) As String
+        Return If(v = "1", "완료", If(v = "0", "남음", ""))
+    End Function
+
+    ''' <summary>값 순서: 내용, 완료 여부, 완료일, 체크한 사람.</summary>
+    Private Function DescribeTodoChange(action As String, oldVals As String(), newVals As String()) As String
+        Dim labels = {"내용", "완료", "완료일", "체크한 사람"}
+        Select Case action
+            Case "등록"
+                Return $"처음 기록: {JoinLog(newVals)}"
+            Case "삭제"
+                Return $"삭제된 할 일: {JoinLog(oldVals)}"
+            Case Else
+                Dim parts As New List(Of String)
+                For i = 0 To labels.Length - 1
+                    If oldVals(i) <> newVals(i) Then
+                        Dim before = If(oldVals(i) = "", "(없음)", oldVals(i))
+                        Dim after = If(newVals(i) = "", "(없음)", newVals(i))
+                        parts.Add($"{labels(i)}: {before} → {after}")
+                    End If
+                Next
+                Return String.Join(Environment.NewLine, parts)
+        End Select
+    End Function
 
     ' ---------------- 설계변경 · 완료 기록 · 리비전 · 전체 로그 ----------------
 

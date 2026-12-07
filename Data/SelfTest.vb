@@ -59,6 +59,16 @@ Public Module SelfTest
                 Database.Exec(c, "UPDATE Projects SET Status = '진행중' WHERE Id = 1;")
                 Database.Exec(c, "INSERT INTO Todos (ProjectId, Text) VALUES (1, '남은 할 일');")
 
+                ' --- 할 일 변경 이력 (구조 v4) ---
+                Check(sb, failed, "할 일 등록 → 이력 '등록' 자동 기록",
+                      Convert.ToInt32(Database.Scalar(c, "SELECT COUNT(*) FROM TodoHistory WHERE Action = '등록' AND NewText = '남은 할 일';")) = 1)
+                Database.Exec(c, "INSERT INTO Todos (ProjectId, Text) VALUES (1, '지울 할 일');")
+                Database.Exec(c, "DELETE FROM Todos WHERE Text = '지울 할 일';")
+                Check(sb, failed, "할 일 삭제 → 이력 '삭제' 자동 기록 (내용 보존)",
+                      Convert.ToInt32(Database.Scalar(c, "SELECT COUNT(*) FROM TodoHistory WHERE Action = '삭제' AND OldText = '지울 할 일';")) = 1)
+                Check(sb, failed, "할 일 변경 이력 고치기 → 거부",
+                      Not Attempt(c, "UPDATE TodoHistory SET Reason = 'x';"))
+
                 ' --- 완료 처리 ---
                 Database.Exec(c, "UPDATE Projects SET Status = '완료', CompletedAt = '2026-11-10' WHERE Id = 1;")
                 Check(sb, failed, "완료 후 로그 추가 → 거부",
@@ -86,6 +96,8 @@ Public Module SelfTest
                       Attempt(c, "UPDATE Todos SET IsDone = 1, DoneAt = '2026-11-12', DoneByContactId = 1, DoneByName = '시험 담당' WHERE ProjectId = 1;"))
                 Check(sb, failed, "설계변경 중 할 일 내용 수정 → 거부",
                       Not Attempt(c, "UPDATE Todos SET Text = 'x' WHERE ProjectId = 1;"))
+                Check(sb, failed, "설계변경 중 할 일 체크 → 이력 '체크' 자동 기록",
+                      Convert.ToInt32(Database.Scalar(c, "SELECT COUNT(*) FROM TodoHistory WHERE Action = '체크';")) = 1)
 
                 ' --- 설계변경 마무리 ---
                 Check(sb, failed, "설계변경 마무리 → 허용",

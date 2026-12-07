@@ -69,6 +69,7 @@ Public Module UiKit
         ' 머리글이 선택 색(파란색)으로 칠해지지 않게
         g.ColumnHeadersDefaultCellStyle.SelectionBackColor = Ground
         g.ColumnHeadersDefaultCellStyle.SelectionForeColor = Muted
+        g.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False
         g.DefaultCellStyle.SelectionBackColor = Color.FromArgb(&HE6, &HEE, &HF9)
         g.DefaultCellStyle.SelectionForeColor = Ink
         g.GridColor = LineColor
