@@ -7,13 +7,14 @@
 Public Module Schema
 
     ''' <summary>이 프로그램이 아는 최신 구조 버전.</summary>
-    Public Const LatestVersion As Integer = 2
+    Public Const LatestVersion As Integer = 3
 
     ''' <summary>version - 1 에서 version 으로 올리는 SQL.</summary>
     Public Function StepSql(version As Integer) As String
         Select Case version
             Case 1 : Return V1()
             Case 2 : Return V2()
+            Case 3 : Return V3()
             Case Else
                 Throw New ArgumentOutOfRangeException(NameOf(version), $"알 수 없는 DB 구조 버전: {version}")
         End Select
@@ -255,6 +256,136 @@ BEGIN SELECT RAISE(ABORT, '변경 이력은 고칠 수 없습니다.'); END;
 CREATE TRIGGER TR_TaskLogHistory_NoDelete BEFORE DELETE ON TaskLogHistory
 WHEN {NoMove}
 BEGIN SELECT RAISE(ABORT, '변경 이력은 지울 수 없습니다.'); END;
+"
+    End Function
+
+    ' ------------------------------------------------------------------
+    ' 버전 3: 중단 상태 · 상태 기록 · 완료 기록 · 할 일 완료자
+    '  - Projects 의 상태 허용 목록(CHECK)에 '중단'을 넣으려면 표를 다시 만들어야 한다
+    '    (SQLite는 CHECK 를 고칠 수 없음). 자료는 그대로 옮긴다.
+    '    → Database.EnsureSchema 가 업그레이드 동안 외래키를 끄고, 끝에 외래키 검사를 한다.
+    '  - 상태가 바뀔 때마다 ProjectStatusHistory 에 자동 기록 (처리한 사람·사유·날짜는 AppState)
+    '  - 완료할 때마다 ProjectCompletions 에 그 시점의 남은 할 일·업무 요약을 남긴다 (3-2단계에서 사용)
+    '  - 완료된 프로젝트라도 설계변경 중에는 남은 할 일의 "완료 체크"만 허용
+    ' ------------------------------------------------------------------
+    Private Function V3() As String
+        Const Editor As String = "(SELECT CAST(Value AS INTEGER) FROM AppState WHERE Key = 'EditorContactId')"
+        Const Pc As String = "(SELECT Value FROM AppState WHERE Key = 'PcUser')"
+        Const Reason As String = "(SELECT Value FROM AppState WHERE Key = 'EditReason')"
+        Const StatusDate As String = "(SELECT Value FROM AppState WHERE Key = 'StatusDate')"
+        Const OpenChange As String = "EXISTS (SELECT 1 FROM DesignChanges WHERE ProjectId = OLD.ProjectId AND ClosedAt IS NULL)"
+        Dim doneOld = IsDone("OLD.ProjectId")
+
+        Return $"
+CREATE TABLE Projects_v3 (
+    Id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ProjectNo   TEXT NOT NULL UNIQUE,
+    Name        TEXT NOT NULL,
+    Stage       TEXT,
+    BuildingUse TEXT,
+    Status      TEXT NOT NULL DEFAULT '진행중'
+                CHECK (Status IN ('진행중', '검토중', '보류', '중단', '완료')),
+    StartDate   TEXT,
+    DueDate     TEXT,
+    CompletedAt TEXT,
+    FolderPath  TEXT,
+    Memo        TEXT,
+    CreatedAt   TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UpdatedAt   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+INSERT INTO Projects_v3 (Id, ProjectNo, Name, Stage, BuildingUse, Status, StartDate, DueDate,
+                         CompletedAt, FolderPath, Memo, CreatedAt, UpdatedAt)
+SELECT Id, ProjectNo, Name, Stage, BuildingUse, Status, StartDate, DueDate,
+       CompletedAt, FolderPath, Memo, CreatedAt, UpdatedAt
+FROM Projects;
+
+DROP TABLE Projects;
+ALTER TABLE Projects_v3 RENAME TO Projects;
+
+CREATE TRIGGER TR_Projects_Lock_Update BEFORE UPDATE ON Projects
+WHEN OLD.Status = '완료' AND {NoMove}
+BEGIN SELECT RAISE(ABORT, '완료된 프로젝트는 수정할 수 없습니다.'); END;
+
+CREATE TRIGGER TR_Projects_NoDelete BEFORE DELETE ON Projects
+WHEN {NoMove}
+BEGIN SELECT RAISE(ABORT, '프로젝트는 삭제할 수 없습니다. 완료 처리하세요.'); END;
+
+ALTER TABLE Todos ADD COLUMN DoneByContactId INTEGER;
+ALTER TABLE Todos ADD COLUMN DoneByName TEXT;
+
+DROP TRIGGER TR_Todos_Lock_Update;
+CREATE TRIGGER TR_Todos_Lock_Update BEFORE UPDATE ON Todos
+WHEN {doneOld} AND {NoMove}
+     AND NOT ({OpenChange}
+              AND OLD.IsDone = 0 AND NEW.IsDone = 1 AND NEW.DoneAt IS NOT NULL
+              AND NEW.Text IS OLD.Text AND NEW.SortOrder IS OLD.SortOrder
+              AND NEW.ProjectId IS OLD.ProjectId AND NEW.DesignChangeId IS OLD.DesignChangeId)
+BEGIN SELECT RAISE(ABORT, '완료된 프로젝트의 할 일은 설계변경 중에 완료 체크만 할 수 있습니다.'); END;
+
+CREATE TABLE ProjectStatusHistory (
+    Id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ProjectId   INTEGER NOT NULL REFERENCES Projects(Id) ON DELETE CASCADE,
+    StatusDate  TEXT NOT NULL,
+    OldStatus   TEXT,
+    NewStatus   TEXT NOT NULL,
+    ByContactId INTEGER,
+    ByName      TEXT,
+    PcUser      TEXT,
+    Reason      TEXT,
+    ChangedAt   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IX_ProjectStatusHistory_Project ON ProjectStatusHistory(ProjectId, ChangedAt);
+
+INSERT INTO ProjectStatusHistory (ProjectId, StatusDate, OldStatus, NewStatus, Reason, ChangedAt)
+SELECT Id, substr(CreatedAt, 1, 10), NULL, Status, '구조 v3 업그레이드 때 그 시점 상태로 기록', CreatedAt
+FROM Projects;
+
+CREATE TRIGGER TR_Projects_Status_Insert AFTER INSERT ON Projects
+WHEN {NoMove}
+BEGIN
+    INSERT INTO ProjectStatusHistory (ProjectId, StatusDate, OldStatus, NewStatus, ByContactId, ByName, PcUser, Reason)
+    VALUES (NEW.Id, COALESCE({StatusDate}, date('now', 'localtime')), NULL, NEW.Status,
+            {Editor}, (SELECT Name FROM Contacts WHERE Id = {Editor}), {Pc}, COALESCE({Reason}, '프로젝트 등록'));
+END;
+
+CREATE TRIGGER TR_Projects_Status_Update AFTER UPDATE OF Status ON Projects
+WHEN {NoMove} AND OLD.Status IS NOT NEW.Status
+BEGIN
+    INSERT INTO ProjectStatusHistory (ProjectId, StatusDate, OldStatus, NewStatus, ByContactId, ByName, PcUser, Reason)
+    VALUES (NEW.Id, COALESCE({StatusDate}, date('now', 'localtime')), OLD.Status, NEW.Status,
+            {Editor}, (SELECT Name FROM Contacts WHERE Id = {Editor}), {Pc}, {Reason});
+END;
+
+CREATE TABLE ProjectCompletions (
+    Id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    ProjectId      INTEGER NOT NULL REFERENCES Projects(Id) ON DELETE CASCADE,
+    Kind           TEXT NOT NULL,
+    CompletedDate  TEXT NOT NULL,
+    ByContactId    INTEGER,
+    ByName         TEXT,
+    PcUser         TEXT,
+    Memo           TEXT,
+    OpenTodos      TEXT,
+    TaskSummary    TEXT,
+    DesignChangeId INTEGER,
+    CreatedAt      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IX_ProjectCompletions_Project ON ProjectCompletions(ProjectId);
+
+CREATE TRIGGER TR_ProjectStatusHistory_NoUpdate BEFORE UPDATE ON ProjectStatusHistory
+BEGIN SELECT RAISE(ABORT, '상태 기록은 고칠 수 없습니다.'); END;
+
+CREATE TRIGGER TR_ProjectStatusHistory_NoDelete BEFORE DELETE ON ProjectStatusHistory
+WHEN {NoMove}
+BEGIN SELECT RAISE(ABORT, '상태 기록은 지울 수 없습니다.'); END;
+
+CREATE TRIGGER TR_ProjectCompletions_NoUpdate BEFORE UPDATE ON ProjectCompletions
+BEGIN SELECT RAISE(ABORT, '완료 기록은 고칠 수 없습니다.'); END;
+
+CREATE TRIGGER TR_ProjectCompletions_NoDelete BEFORE DELETE ON ProjectCompletions
+WHEN {NoMove}
+BEGIN SELECT RAISE(ABORT, '완료 기록은 지울 수 없습니다.'); END;
 "
     End Function
 

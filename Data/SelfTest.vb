@@ -47,6 +47,18 @@ Public Module SelfTest
                 Check(sb, failed, "변경 이력 지우기 → 거부",
                       Not Attempt(c, "DELETE FROM TaskLogHistory;"))
 
+                ' --- 상태 기록 · 중단 (구조 v3) ---
+                Check(sb, failed, "상태 '중단' → 허용",
+                      Attempt(c, "UPDATE Projects SET Status = '중단' WHERE Id = 1;"))
+                Check(sb, failed, "없는 상태 → 거부",
+                      Not Attempt(c, "UPDATE Projects SET Status = '아무거나' WHERE Id = 1;"))
+                Check(sb, failed, "상태 변경 → 상태 기록 자동 (진행중 → 중단)",
+                      Convert.ToInt32(Database.Scalar(c, "SELECT COUNT(*) FROM ProjectStatusHistory WHERE ProjectId = 1 AND OldStatus = '진행중' AND NewStatus = '중단';")) = 1)
+                Check(sb, failed, "상태 기록 고치기 → 거부",
+                      Not Attempt(c, "UPDATE ProjectStatusHistory SET Reason = 'x';"))
+                Database.Exec(c, "UPDATE Projects SET Status = '진행중' WHERE Id = 1;")
+                Database.Exec(c, "INSERT INTO Todos (ProjectId, Text) VALUES (1, '남은 할 일');")
+
                 ' --- 완료 처리 ---
                 Database.Exec(c, "UPDATE Projects SET Status = '완료', CompletedAt = '2026-11-10' WHERE Id = 1;")
                 Check(sb, failed, "완료 후 로그 추가 → 거부",
@@ -70,6 +82,10 @@ Public Module SelfTest
                       Not Attempt(c, "DELETE FROM Tasks WHERE Id = 1;"))
                 Check(sb, failed, "설계변경 내용 수정 → 거부",
                       Not Attempt(c, "UPDATE DesignChanges SET Reason = 'x' WHERE Id = 1;"))
+                Check(sb, failed, "설계변경 중 남은 할 일 완료 체크 → 허용",
+                      Attempt(c, "UPDATE Todos SET IsDone = 1, DoneAt = '2026-11-12', DoneByContactId = 1, DoneByName = '시험 담당' WHERE ProjectId = 1;"))
+                Check(sb, failed, "설계변경 중 할 일 내용 수정 → 거부",
+                      Not Attempt(c, "UPDATE Todos SET Text = 'x' WHERE ProjectId = 1;"))
 
                 ' --- 설계변경 마무리 ---
                 Check(sb, failed, "설계변경 마무리 → 허용",

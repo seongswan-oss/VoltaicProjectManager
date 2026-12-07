@@ -20,7 +20,7 @@ Public Class NewProjectForm
     Private ReadOnly txtNo As New TextBox With {.Width = 160}
     Private ReadOnly cboStage As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 160}
     Private ReadOnly txtName As New TextBox With {.Dock = DockStyle.Fill}
-    Private ReadOnly cboUse As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDown, .Width = 160}
+    Private ReadOnly cboUse As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 220, .MaxDropDownItems = 16}
     Private ReadOnly dtpStart As New DateTimePicker With {.Format = DateTimePickerFormat.Short, .ShowCheckBox = True, .Width = 160}
     Private ReadOnly dtpDue As New DateTimePicker With {.Format = DateTimePickerFormat.Short, .ShowCheckBox = True, .Width = 160}
 
@@ -155,7 +155,9 @@ Public Class NewProjectForm
     Private Function BuildBasicInfo() As Control
         cboStage.Items.AddRange(Lists.Stages)
         cboStage.SelectedIndex = 0
+        cboUse.Items.Add(Lists.NoUse)
         cboUse.Items.AddRange(Lists.BuildingUses)
+        cboUse.SelectedIndex = 0
 
         Dim t As New TableLayoutPanel With {.ColumnCount = 4, .AutoSize = True, .Dock = DockStyle.Fill}
         t.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
@@ -167,7 +169,7 @@ Public Class NewProjectForm
         t.Controls.Add(FieldLabel("설계 단계"), 2, 0) : t.Controls.Add(cboStage, 3, 0)
         t.Controls.Add(FieldLabel("현장명 *"), 0, 1) : t.Controls.Add(txtName, 1, 1)
         t.SetColumnSpan(txtName, 3)
-        t.Controls.Add(FieldLabel("건물 용도"), 0, 2) : t.Controls.Add(cboUse, 1, 2)
+        t.Controls.Add(FieldLabel("건물 주용도"), 0, 2) : t.Controls.Add(cboUse, 1, 2)
         t.Controls.Add(FieldLabel("착수일"), 0, 3) : t.Controls.Add(dtpStart, 1, 3)
         t.Controls.Add(FieldLabel("마감일"), 2, 3) : t.Controls.Add(dtpDue, 3, 3)
         Return t
@@ -356,7 +358,7 @@ Public Class NewProjectForm
             .ProjectNo = txtNo.Text.Trim(),
             .Name = txtName.Text.Trim(),
             .Stage = CStr(cboStage.SelectedItem),
-            .BuildingUse = cboUse.Text.Trim(),
+            .BuildingUse = If(cboUse.SelectedIndex <= 0, "", CStr(cboUse.SelectedItem)),
             .StartDate = If(dtpStart.Checked, dtpStart.Value.ToString("yyyy-MM-dd"), ""),
             .DueDate = If(dtpDue.Checked, dtpDue.Value.ToString("yyyy-MM-dd"), ""),
             .FolderPath = ProjectFolderPath(),

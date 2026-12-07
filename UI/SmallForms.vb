@@ -96,8 +96,8 @@ Public Class ProjectEditForm
     Private ReadOnly basics As ProjectBasics
     Private ReadOnly txtName As New TextBox With {.Width = 420}
     Private ReadOnly cboStage As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 160}
-    Private ReadOnly cboUse As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDown, .Width = 160}
-    Private ReadOnly cboStatus As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 160}
+    Private ReadOnly cboUse As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 220, .MaxDropDownItems = 16}
+    Private legacyUse As String = ""
     Private ReadOnly dtpStart As New DateTimePicker With {.Format = DateTimePickerFormat.Short, .ShowCheckBox = True, .Width = 160}
     Private ReadOnly dtpDue As New DateTimePicker With {.Format = DateTimePickerFormat.Short, .ShowCheckBox = True, .Width = 160}
     Private ReadOnly txtMemo As New TextBox With {.Width = 420, .Multiline = True, .Height = 90, .ScrollBars = ScrollBars.Vertical}
@@ -116,13 +116,23 @@ Public Class ProjectEditForm
         Padding = New Padding(16)
 
         cboStage.Items.AddRange(Lists.Stages)
+        cboUse.Items.Add(Lists.NoUse)
         cboUse.Items.AddRange(Lists.BuildingUses)
-        cboStatus.Items.AddRange(Lists.ActiveStatuses)
+        If b.BuildingUse <> "" AndAlso Array.IndexOf(Lists.BuildingUses, b.BuildingUse) < 0 Then
+            ' 예전 목록으로 저장된 값: 그대로 두면 유지, 주용도로 바꾸면 교체
+            legacyUse = b.BuildingUse
+            cboUse.Items.Add($"(이전 값) {legacyUse}")
+        End If
 
         txtName.Text = b.Name
         cboStage.SelectedItem = If(Array.IndexOf(Lists.Stages, b.Stage) >= 0, b.Stage, Lists.Stages(0))
-        cboUse.Text = b.BuildingUse
-        cboStatus.SelectedItem = If(Array.IndexOf(Lists.ActiveStatuses, b.Status) >= 0, b.Status, Lists.ActiveStatuses(0))
+        If legacyUse <> "" Then
+            cboUse.SelectedIndex = cboUse.Items.Count - 1
+        ElseIf b.BuildingUse <> "" Then
+            cboUse.SelectedItem = b.BuildingUse
+        Else
+            cboUse.SelectedIndex = 0
+        End If
         UiKit.SetPicker(dtpStart, b.StartDate)
         UiKit.SetPicker(dtpDue, b.DueDate)
         txtMemo.Text = b.Memo
@@ -132,8 +142,7 @@ Public Class ProjectEditForm
         For Each pair As Tuple(Of String, Control) In {
                 Tuple.Create("현장명 *", CType(txtName, Control)),
                 Tuple.Create("설계 단계", CType(cboStage, Control)),
-                Tuple.Create("건물 용도", CType(cboUse, Control)),
-                Tuple.Create("상태", CType(cboStatus, Control)),
+                Tuple.Create("건물 주용도", CType(cboUse, Control)),
                 Tuple.Create("착수일", CType(dtpStart, Control)),
                 Tuple.Create("마감일", CType(dtpDue, Control)),
                 Tuple.Create("메모", CType(txtMemo, Control))}
@@ -141,7 +150,7 @@ Public Class ProjectEditForm
             t.Controls.Add(pair.Item2, 1, r)
             r += 1
         Next
-        t.Controls.Add(UiKit.NoteLabel("완료 처리는 다음 단계에서 [완료 처리] 버튼으로 합니다."), 1, r) : r += 1
+        t.Controls.Add(UiKit.NoteLabel("상태는 [상태 변경]에서, 완료는 [완료 처리]에서 바꿉니다 (기록이 남도록)."), 1, r) : r += 1
         t.Controls.Add(lblMessage, 1, r) : r += 1
 
         Dim bar As New FlowLayoutPanel With {.AutoSize = True, .FlowDirection = FlowDirection.RightToLeft, .Anchor = AnchorStyles.Right}
@@ -163,8 +172,13 @@ Public Class ProjectEditForm
 
         basics.Name = txtName.Text.Trim()
         basics.Stage = CStr(cboStage.SelectedItem)
-        basics.BuildingUse = cboUse.Text.Trim()
-        basics.Status = CStr(cboStatus.SelectedItem)
+        If cboUse.SelectedIndex <= 0 Then
+            basics.BuildingUse = ""
+        ElseIf legacyUse <> "" AndAlso cboUse.SelectedIndex = cboUse.Items.Count - 1 Then
+            basics.BuildingUse = legacyUse
+        Else
+            basics.BuildingUse = CStr(cboUse.SelectedItem)
+        End If
         basics.StartDate = UiKit.PickerText(dtpStart)
         basics.DueDate = UiKit.PickerText(dtpDue)
         basics.Memo = txtMemo.Text

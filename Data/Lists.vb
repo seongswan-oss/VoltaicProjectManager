@@ -2,11 +2,25 @@
 Public Module Lists
 
     ''' <summary>진행 화면의 상태 (완료는 완료 프로젝트 DB로 감).</summary>
-    Public ReadOnly ActiveStatuses As String() = {"진행중", "검토중", "보류"}
+    Public ReadOnly ActiveStatuses As String() = {"진행중", "검토중", "보류", "중단"}
 
     Public ReadOnly Stages As String() = {"실시설계", "기본설계", "변경설계"}
 
-    Public ReadOnly BuildingUses As String() = {"교육시설", "공동주택", "공장·물류", "업무·근생", "기타"}
+    Public ReadOnly BuildingUses As String() = {
+        "단독주택", "공동주택", "제1종 근린생활시설", "제2종 근린생활시설", "문화 및 집회시설",
+        "종교시설", "판매시설", "운수시설", "의료시설", "교육연구시설",
+        "노유자시설", "수련시설", "운동시설", "업무시설", "숙박시설",
+        "위락시설", "공장", "창고시설", "위험물 저장 및 처리 시설", "자동차 관련 시설",
+        "동물 및 식물 관련 시설", "자원순환 관련 시설", "교정시설", "국방·군사시설", "방송통신시설",
+        "발전시설", "묘지 관련 시설", "관광 휴게시설", "장례시설", "야영장 시설"}
+
+    Public Const NoUse As String = "(선택 안 함)"
+
+    Public ReadOnly StatusHints As New Dictionary(Of String, String) From {
+        {"진행중", "작업을 진행합니다."},
+        {"검토중", "발주처·검토자 검토를 기다리는 중입니다."},
+        {"보류", "잠시 멈춤 — 재개 예정이 있습니다."},
+        {"중단", "멈춤 — 재개 여부가 정해지지 않았습니다. 나중에 재개하거나 완료 처리할 수 있습니다."}}
 
     ''' <summary>업체 구분 (연락처).</summary>
     Public ReadOnly CompanyKinds As String() = {"자사", "발주처", "원청", "건축", "기계", "소방", "시공사", "감리사", "외주"}

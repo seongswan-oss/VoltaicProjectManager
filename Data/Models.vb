@@ -143,6 +143,7 @@ Public Class ProjectDetail
     Public Property Memo As String = ""
     Public Property TodoDone As Integer
     Public Property TodoTotal As Integer
+    Public Property StatusHistoryCount As Integer
     Public Property Tasks As New List(Of TaskLine)
     Public Property Members As New List(Of MemberLine)
     Public Property Partners As New List(Of PartnerLine)
@@ -223,4 +224,20 @@ Public Class CompanyProjectLine
     Public Property Status As String = ""
     Public Property Role As String = ""
     Public Property People As String = ""
+End Class
+
+Public Class StatusLine
+    Public Property StatusDate As String = ""
+    Public Property OldStatus As String = ""
+    Public Property NewStatus As String = ""
+    Public Property ByName As String = ""
+    Public Property PcUser As String = ""
+    Public Property Reason As String = ""
+    Public Property ChangedAt As String = ""
+
+    Public ReadOnly Property ChangeText As String
+        Get
+            Return If(OldStatus = "", $"등록 ({NewStatus})", $"{OldStatus} → {NewStatus}")
+        End Get
+    End Property
 End Class

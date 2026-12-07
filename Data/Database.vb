@@ -70,13 +70,33 @@ Public Module Database
         End If
 
         Using conn = Open(dbPath)
-            Using tx = conn.BeginTransaction()
-                For v = current + 1 To Schema.LatestVersion
-                    Exec(conn, Schema.StepSql(v), tx)
-                    Exec(conn, $"PRAGMA user_version = {v};", tx)
-                Next
-                tx.Commit()
-            End Using
+            ' 표를 다시 만드는 단계(v3)가 있어 업그레이드 동안에는 외래키를 끄고,
+            ' 커밋 직전에 외래키 검사를 해서 하나라도 어긋나면 전부 취소한다.
+            ' (SQLite 공식 문서의 표 재구성 순서)
+            Exec(conn, "PRAGMA foreign_keys = OFF;")
+            Exec(conn, "PRAGMA legacy_alter_table = ON;")
+            Try
+                Using tx = conn.BeginTransaction()
+                    For v = current + 1 To Schema.LatestVersion
+                        Exec(conn, Schema.StepSql(v), tx)
+                        Exec(conn, $"PRAGMA user_version = {v};", tx)
+                    Next
+                    Using cmd = conn.CreateCommand()
+                        cmd.Transaction = tx
+                        cmd.CommandText = "PRAGMA foreign_key_check;"
+                        Using r = cmd.ExecuteReader()
+                            If r.Read() Then
+                                Throw New InvalidOperationException(
+                                    $"DB 업그레이드 중 연결이 어긋난 자료를 발견해 취소했습니다 (표: {r.GetString(0)}). 원래 파일은 그대로입니다.")
+                            End If
+                        End Using
+                    End Using
+                    tx.Commit()
+                End Using
+            Finally
+                Exec(conn, "PRAGMA legacy_alter_table = OFF;")
+                Exec(conn, "PRAGMA foreign_keys = ON;")
+            End Try
         End Using
     End Sub
 

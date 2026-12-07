@@ -37,6 +37,9 @@ Public Class MainForm
     Private colEdit As DataGridViewButtonColumn
     Private colDelete As DataGridViewButtonColumn
     Private currentProjectId As Long
+    Private currentStatus As String = ""
+    Private currentTitle As String = ""
+    Private btnStatus As Button
     Private currentTaskId As Long
     Private people As New List(Of ContactItem)
     Private ReadOnly gridStaff As DataGridView = UiKit.MakeGrid(True)
@@ -193,6 +196,8 @@ Public Class MainForm
         detailBody.Controls.Add(lblInfo)
         Dim headButtons As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False, .Margin = New Padding(0, 6, 0, 0)}
         headButtons.Controls.Add(UiKit.MakeButton("기본 정보 수정", AddressOf OnEditBasics))
+        btnStatus = UiKit.MakeButton("상태 변경", AddressOf OnChangeStatus)
+        headButtons.Controls.Add(btnStatus)
         detailBody.Controls.Add(headButtons)
 
         Dim taskHead As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False}
@@ -304,6 +309,9 @@ Public Class MainForm
 
         lblNo.Text = JoinNonEmpty(" · ", p.ProjectNo, p.Status, p.Stage, p.BuildingUse)
         lblTitle.Text = p.Name
+        currentStatus = p.Status
+        currentTitle = $"{p.ProjectNo} {p.Name}"
+        btnStatus.Text = $"상태 변경 · 기록 {p.StatusHistoryCount}건"
         Dim period = JoinNonEmpty(" · ",
             If(p.Client = "", "", "발주처 " & p.Client),
             If(p.StartDate = "", "", "착수 " & p.StartDate),
@@ -556,6 +564,16 @@ Public Class MainForm
             If f.ShowDialog(Me) = DialogResult.OK Then
                 LoadList(currentProjectId)
                 statusText.Text = "기본 정보를 저장했습니다."
+            End If
+        End Using
+    End Sub
+
+    Private Sub OnChangeStatus(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Using f As New StatusChangeForm(currentProjectId, currentTitle, currentStatus, people)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                LoadList(currentProjectId)
+                statusText.Text = "상태를 바꿨습니다."
             End If
         End Using
     End Sub

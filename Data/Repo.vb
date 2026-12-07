@@ -113,7 +113,8 @@ ORDER BY CASE WHEN p.DueDate IS NULL OR p.DueDate = '' THEN 1 ELSE 0 END, p.DueD
             Using k = NewCmd(c, "
 SELECT Id, ProjectNo, Name, Status, Stage, BuildingUse, StartDate, DueDate, FolderPath, Memo,
        (SELECT COUNT(*) FROM Todos WHERE ProjectId = $id AND IsDone = 1),
-       (SELECT COUNT(*) FROM Todos WHERE ProjectId = $id)
+       (SELECT COUNT(*) FROM Todos WHERE ProjectId = $id),
+       (SELECT COUNT(*) FROM ProjectStatusHistory WHERE ProjectId = $id)
 FROM Projects WHERE Id = $id;")
                 Param(k, "$id", id)
                 Using r = k.ExecuteReader()
@@ -121,7 +122,7 @@ FROM Projects WHERE Id = $id;")
                     p = New ProjectDetail With {
                         .Id = r.GetInt64(0), .ProjectNo = Txt(r, 1), .Name = Txt(r, 2), .Status = Txt(r, 3),
                         .Stage = Txt(r, 4), .BuildingUse = Txt(r, 5), .StartDate = Txt(r, 6), .DueDate = Txt(r, 7),
-                        .FolderPath = Txt(r, 8), .Memo = Txt(r, 9), .TodoDone = r.GetInt32(10), .TodoTotal = r.GetInt32(11)}
+                        .FolderPath = Txt(r, 8), .Memo = Txt(r, 9), .TodoDone = r.GetInt32(10), .TodoTotal = r.GetInt32(11), .StatusHistoryCount = r.GetInt32(12)}
                 End Using
             End Using
 
@@ -310,6 +311,9 @@ ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, co.Name, ct.Name;")
     Public Function CreateProject(d As NewProjectData) As Long
         Using c = Database.Open(AppInfo.ProjectsDb)
             Using tx = c.BeginTransaction()
+                ' 상태 기록의 '등록' 줄에 처리한 사람 = 첫 번째 담당자
+                Dim firstMember = If(d.Members.Count > 0, d.Members(0).ContactId, 0L)
+                SetEditor(c, tx, firstMember, "프로젝트 등록", d.StartDate)
                 Dim pid As Long
                 Using k = NewCmd(c, "
 INSERT INTO Projects (ProjectNo, Name, Stage, BuildingUse, StartDate, DueDate, FolderPath)
@@ -381,6 +385,7 @@ VALUES ($no, $name, $stage, $use, $start, $due, $folder) RETURNING Id;", tx)
                     Next
                 End If
 
+                ClearEditor(c, tx)
                 tx.Commit()
                 Return pid
             End Using
@@ -419,14 +424,13 @@ VALUES ($no, $name, $stage, $use, $start, $due, $folder) RETURNING Id;", tx)
         Using c = Database.Open(AppInfo.ProjectsDb)
             Using k = NewCmd(c, "
 UPDATE Projects
-SET Name = $name, Stage = $stage, BuildingUse = $use, Status = $status,
+SET Name = $name, Stage = $stage, BuildingUse = $use,
     StartDate = $start, DueDate = $due, Memo = $memo, UpdatedAt = datetime('now', 'localtime')
 WHERE Id = $id;")
                 Param(k, "$id", b.Id)
                 Param(k, "$name", b.Name.Trim())
                 Param(k, "$stage", TextOrNull(b.Stage))
                 Param(k, "$use", TextOrNull(b.BuildingUse))
-                Param(k, "$status", b.Status)
                 Param(k, "$start", TextOrNull(b.StartDate))
                 Param(k, "$due", TextOrNull(b.DueDate))
                 Param(k, "$memo", TextOrNull(b.Memo))
@@ -527,17 +531,19 @@ ORDER BY l.LogDate DESC, l.Id DESC;")
     ''' 변경 이력 표시에 쓸 "처리한 사람·사유·PC 사용자"를 같은 트랜잭션 안에서 AppState 에 적는다.
     ''' DB 트리거가 이 값을 읽어 TaskLogHistory 에 남기고, 커밋 전에 지운다.
     ''' </summary>
-    Private Sub SetEditor(c As SqliteConnection, tx As SqliteTransaction, editorId As Long, reason As String)
-        Using k = NewCmd(c, "INSERT OR REPLACE INTO AppState (Key, Value) VALUES ('EditorContactId', $e), ('EditReason', $r), ('PcUser', $pc);", tx)
-            Param(k, "$e", editorId.ToString())
+    Private Sub SetEditor(c As SqliteConnection, tx As SqliteTransaction, editorId As Long, reason As String,
+                          Optional statusDate As String = "")
+        Using k = NewCmd(c, "INSERT OR REPLACE INTO AppState (Key, Value) VALUES ('EditorContactId', $e), ('EditReason', $r), ('PcUser', $pc), ('StatusDate', $d);", tx)
+            Param(k, "$e", If(editorId = 0, DBNull.Value, CObj(editorId.ToString())))
             Param(k, "$r", TextOrNull(reason))
             Param(k, "$pc", Environment.UserName)
+            Param(k, "$d", TextOrNull(statusDate))
             k.ExecuteNonQuery()
         End Using
     End Sub
 
     Private Sub ClearEditor(c As SqliteConnection, tx As SqliteTransaction)
-        Using k = NewCmd(c, "DELETE FROM AppState WHERE Key IN ('EditorContactId', 'EditReason', 'PcUser');", tx)
+        Using k = NewCmd(c, "DELETE FROM AppState WHERE Key IN ('EditorContactId', 'EditReason', 'PcUser', 'StatusDate');", tx)
             k.ExecuteNonQuery()
         End Using
     End Sub
@@ -748,6 +754,44 @@ WHERE NOT EXISTS (SELECT 1 FROM ProjectMembers WHERE ProjectId = $p AND ContactI
             End Using
         End Using
     End Sub
+
+    ' ---------------- 상태 변경 ----------------
+
+    ''' <summary>상태를 바꾼다. 상태 기록은 DB 트리거가 남긴다 (날짜·처리한 사람·사유).</summary>
+    Public Sub ChangeStatus(projectId As Long, newStatus As String, statusDate As String, editorId As Long, reason As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, editorId, reason, statusDate)
+                Using k = NewCmd(c, "UPDATE Projects SET Status = $s, UpdatedAt = datetime('now', 'localtime') WHERE Id = $id;", tx)
+                    Param(k, "$id", projectId)
+                    Param(k, "$s", newStatus)
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
+
+    Public Function ListStatusHistory(projectId As Long) As List(Of StatusLine)
+        Dim list As New List(Of StatusLine)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+SELECT StatusDate, OldStatus, NewStatus, ByName, PcUser, Reason, ChangedAt
+FROM ProjectStatusHistory WHERE ProjectId = $p
+ORDER BY ChangedAt DESC, Id DESC;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New StatusLine With {
+                            .StatusDate = Txt(r, 0), .OldStatus = Txt(r, 1), .NewStatus = Txt(r, 2),
+                            .ByName = Txt(r, 3), .PcUser = Txt(r, 4), .Reason = Txt(r, 5), .ChangedAt = Txt(r, 6)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
 
     ' ---------------- 연락처 관리: 업체 ----------------
 
