@@ -85,6 +85,7 @@ Public Class MainForm
         Dim menu As New MenuStrip With {.Dock = DockStyle.Top}
         Dim mFile As New ToolStripMenuItem("파일")
         mFile.DropDownItems.Add("백업", Nothing, AddressOf OnBackup)
+        mFile.DropDownItems.Add("엑셀로 내보내기…", Nothing, AddressOf OnExport)
         mFile.DropDownItems.Add("실행 폴더 열기", Nothing, Sub(s As Object, e As EventArgs) UiKit.OpenInExplorer(AppInfo.BaseDir))
         mFile.DropDownItems.Add(New ToolStripSeparator())
         mFile.DropDownItems.Add("끝내기", Nothing, Sub(s As Object, e As EventArgs) Close())
@@ -95,6 +96,13 @@ Public Class MainForm
         MainMenuStrip = menu
         Return menu
     End Function
+
+    Private Sub OnExport(sender As Object, e As EventArgs)
+        Dim choice = If(currentProjectId = 0, ExportForm.Choice.ActiveList, ExportForm.Choice.Project)
+        Using f As New ExportForm(currentProjectId, currentTitle, AppInfo.ProjectsDb, choice)
+            f.ShowDialog(Me)
+        End Using
+    End Sub
 
     Private Function BuildToolbar() As Control
         Dim bar As New FlowLayoutPanel With {.Dock = DockStyle.Top, .AutoSize = True, .Padding = New Padding(10, 8, 10, 8), .BackColor = Color.White, .WrapContents = False}

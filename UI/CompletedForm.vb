@@ -52,6 +52,9 @@ Public Class CompletedForm
         cboScope.Margin = New Padding(0, 4, 0, 0)
         bar.Controls.Add(cboScope)
         bar.Controls.Add(New Label With {.Text = "Data\completed.db · 읽기전용", .AutoSize = True, .Margin = New Padding(24, 8, 0, 0), .ForeColor = UiKit.Muted})
+        Dim btnExport = UiKit.MakeButton("엑셀로 내보내기", AddressOf OnExport)
+        btnExport.Margin = New Padding(24, 2, 0, 0)
+        bar.Controls.Add(btnExport)
         AddHandler txtSearch.TextChanged, Sub(s As Object, e As EventArgs) LoadList()
         AddHandler cboScope.SelectedIndexChanged, Sub(s As Object, e As EventArgs) LoadList()
 
@@ -312,6 +315,15 @@ Public Class CompletedForm
             AppLog.Write("ShowCompleted", ex)
             statusText.Text = "읽지 못했습니다: " & ex.Message
         End Try
+    End Sub
+
+    Private Sub OnExport(sender As Object, e As EventArgs)
+        Dim id = If(current Is Nothing, 0L, current.Id)
+        Dim title = If(current Is Nothing, "", $"{current.ProjectNo} {current.Name}")
+        Dim choice = If(id = 0, ExportForm.Choice.CompletedList, ExportForm.Choice.Project)
+        Using f As New ExportForm(id, title, AppInfo.CompletedDb, choice)
+            f.ShowDialog(Me)
+        End Using
     End Sub
 
     Private Sub OnStartChange(sender As Object, e As EventArgs)

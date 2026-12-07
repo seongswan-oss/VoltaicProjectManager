@@ -2,6 +2,14 @@
 
 전기 설계 프로젝트 관리 프로그램. VB.NET (.NET 8, WinForms) + SQLite.
 
+## 4-3단계 추가 (엑셀 내보내기)
+
+- [파일 → 엑셀로 내보내기…] (메인 화면), [엑셀로 내보내기] 버튼 (완료 프로젝트 화면).
+- 고를 수 있는 것: 고른 프로젝트 전체 (시트 12개) · 진행 중 프로젝트 목록 · 완료 프로젝트 목록 · 연락처 (업체 · 담당자).
+- 저장 위치: 실행 폴더\Export\{번호}_{현장명}_{yyyyMMdd_HHmm}.xlsx. 저장 후 [폴더 열기] [파일 열기].
+- 추가 패키지 없이 .NET 기본 압축 기능으로 .xlsx를 직접 만듭니다 (`Export\XlsxWriter.vb`). 모든 칸은 글자, 첫 줄 굵은 머리글 + 틀 고정.
+- DB 구조 변경 없음 (DB v5 그대로).
+
 ## 4-2단계 추가 (리비전, DB v5)
 
 - 메인 화면 할 일 아래에 "리비전" 영역과 [+ 리비전 기록] 버튼이 생겼습니다.
@@ -112,5 +120,8 @@ dotnet publish -c Release -r win-x64 --self-contained false -o D:\Voltaic\Projec
 | `Data\Database.vb` | 연결, 버전 확인, 자동 업그레이드 |
 | `Data\Backup.vb` | 수동·일일·자동 백업 |
 | `Data\SelfTest.vb` | 잠금 규칙 자체 시험 |
+| `Export\XlsxWriter.vb` | .xlsx 파일 만들기 (패키지 없이) |
+| `Export\Exporter.vb` | 내보낼 내용 (프로젝트 · 목록 · 연락처) |
+| `UI\ExportForm.vb` | 엑셀로 내보내기 창 |
 | `UI\TodoHistoryForm.vb` | 할 일 변경 이력 · 복원 |
 | `UI\MainForm.vb` | 1단계 시작 창 |
