@@ -38,6 +38,9 @@ Public Module Lists
         {"06_제출", "탐색기"}
     }
 
+    ''' <summary>폴더 버튼 ▾ 에서 열 수 있는 프로그램 (경로는 도구 → 프로그램 경로 설정).</summary>
+    Public ReadOnly LinkedPrograms As String() = {"ZWCAD", "ElectricalCalc", "설계적산"}
+
     Public ReadOnly DefaultTodos As String() = {"현장 조사", "부하 계산", "도면 작성", "적산", "제출"}
 
 End Module

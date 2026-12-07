@@ -46,6 +46,7 @@ Public Class MainForm
     Private ReadOnly gridPartners As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly gridRevisions As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly folderBar As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = True}
+    Private ReadOnly toolTips As New ToolTip()
     Private ReadOnly lblEmpty As New Label With {.AutoSize = True, .ForeColor = UiKit.Muted, .Padding = New Padding(24), .Text = "왼쪽에서 프로젝트를 고르거나 [+ 새 프로젝트]로 만드세요."}
     ' 아래
     Private ReadOnly statusText As New ToolStripStatusLabel With {.Spring = True, .TextAlign = ContentAlignment.MiddleLeft}
@@ -90,6 +91,8 @@ Public Class MainForm
         mFile.DropDownItems.Add(New ToolStripSeparator())
         mFile.DropDownItems.Add("끝내기", Nothing, Sub(s As Object, e As EventArgs) Close())
         Dim mTools As New ToolStripMenuItem("도구")
+        mTools.DropDownItems.Add("프로그램 경로 설정…", Nothing, AddressOf OnProgramPaths)
+        mTools.DropDownItems.Add(New ToolStripSeparator())
         mTools.DropDownItems.Add("잠금 규칙 자체 시험", Nothing, AddressOf OnSelfTest)
         menu.Items.Add(mFile)
         menu.Items.Add(mTools)
@@ -392,7 +395,11 @@ Public Class MainForm
             folderBar.Controls.Add(FolderButton("프로젝트 폴더", p.FolderPath))
         End If
         For Each f As FolderLine In p.Folders
-            folderBar.Controls.Add(FolderButton($"{f.Name}  ({f.OpenWith})", f.Path))
+            If ProgramLauncher.IsLinked(f.OpenWith) Then
+                folderBar.Controls.Add(SplitFolderButton(f.Name, f.Path, f.OpenWith))
+            Else
+                folderBar.Controls.Add(FolderButton(f.Name, f.Path))
+            End If
         Next
         If folderBar.Controls.Count = 0 Then folderBar.Controls.Add(UiKit.NoteLabel("연결된 폴더가 없습니다."))
     End Sub
@@ -406,6 +413,65 @@ Public Class MainForm
             End Sub
         Return b
     End Function
+
+    ''' <summary>
+    ''' 버튼 본체 = 탐색기로 폴더 열기, ▾ = 연결 프로그램으로 열기 (목업 "추가 기능 ④").
+    ''' </summary>
+    Private Function SplitFolderButton(caption As String, folder As String, program As String) As Control
+        Dim box As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False, .Margin = New Padding(0, 0, 6, 6), .Padding = New Padding(0)}
+        Dim btnMain = FolderButton(caption, folder)
+        btnMain.Margin = New Padding(0)
+        Dim arrow = UiKit.MakeButton("▾", Nothing)
+        arrow.Margin = New Padding(0)
+        arrow.Padding = New Padding(2, 0, 2, 0)
+        arrow.MinimumSize = New Size(28, 32)
+        arrow.BackColor = UiKit.Ground
+        toolTips.SetToolTip(arrow, $"{caption}: {program}(으)로 열기")
+        AddHandler arrow.Click, Sub(s As Object, e As EventArgs) ShowFolderMenu(arrow, folder, program)
+        box.Controls.Add(btnMain)
+        box.Controls.Add(arrow)
+        Return box
+    End Function
+
+    Private Sub ShowFolderMenu(anchorCtl As Control, folder As String, program As String)
+        Dim menu As New ContextMenuStrip With {.Font = UiKit.BaseFont()}
+        menu.Items.Add("탐색기로 폴더 열기", Nothing,
+            Sub(s As Object, e As EventArgs)
+                If Not UiKit.OpenInExplorer(folder) Then statusText.Text = "폴더가 없습니다: " & folder
+            End Sub)
+        menu.Items.Add(New ToolStripSeparator())
+        Dim problem = ProgramLauncher.CheckReady(program)
+        If problem = "" Then
+            Dim pickText = If(program = "ZWCAD", "ZWCAD로 도면 고르기…", $"{program}(으)로 파일 고르기…")
+            menu.Items.Add(pickText, Nothing, Sub(s As Object, e As EventArgs) PickAndOpen(folder, program))
+            menu.Items.Add($"{program} 실행 (이 폴더에서)", Nothing,
+                Sub(s As Object, e As EventArgs)
+                    Dim err = ProgramLauncher.LaunchIn(program, folder)
+                    statusText.Text = If(err = "", $"{program}을(를) 실행했습니다.", err)
+                End Sub)
+        Else
+            Dim hint As New ToolStripMenuItem(problem) With {.Enabled = False}
+            menu.Items.Add(hint)
+            menu.Items.Add("프로그램 경로 설정…", Nothing, AddressOf OnProgramPaths)
+        End If
+        AddHandler menu.Closed, Sub(s As Object, e As ToolStripDropDownClosedEventArgs) BeginInvoke(New MethodInvoker(Sub() menu.Dispose()))
+        menu.Show(anchorCtl, New Point(0, anchorCtl.Height))
+    End Sub
+
+    Private Sub PickAndOpen(folder As String, program As String)
+        Using dlg As New OpenFileDialog With {.Title = $"{program}(으)로 열 파일", .Filter = ProgramLauncher.FileFilter(program)}
+            If IO.Directory.Exists(folder) Then dlg.InitialDirectory = folder
+            If dlg.ShowDialog(Me) <> DialogResult.OK Then Return
+            Dim err = ProgramLauncher.OpenWith(program, dlg.FileName)
+            statusText.Text = If(err = "", $"{IO.Path.GetFileName(dlg.FileName)} — {program}(으)로 열었습니다.", err)
+        End Using
+    End Sub
+
+    Private Sub OnProgramPaths(sender As Object, e As EventArgs)
+        Using f As New ProgramPathsForm()
+            If f.ShowDialog(Me) = DialogResult.OK Then statusText.Text = "프로그램 경로를 저장했습니다."
+        End Using
+    End Sub
 
     Private Shared Function JoinNonEmpty(sep As String, ParamArray parts As String()) As String
         Return String.Join(sep, parts.Where(Function(x) Not String.IsNullOrWhiteSpace(x)))

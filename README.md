@@ -2,6 +2,14 @@
 
 전기 설계 프로젝트 관리 프로그램. VB.NET (.NET 8, WinForms) + SQLite.
 
+## 4-4단계 추가 (폴더 → 프로그램으로 열기)
+
+- [도구 → 프로그램 경로 설정…]: ZWCAD · ElectricalCalc · 설계적산 실행 파일(.exe) 위치. 진행 DB의 AppState에 저장됩니다.
+- 연결 폴더 버튼: 본체 = 탐색기로 열기 (지금과 같음). 연결 프로그램이 있는 폴더(01_도면 · 02_계산서 · 03_적산)에는 ▾ 가 붙습니다.
+- ▾ 메뉴: 탐색기로 폴더 열기 · ZWCAD로 도면 고르기… (그 폴더에서 DWG/DXF 고르기) · 프로그램 실행 (이 폴더에서).
+- 경로가 비어 있거나 파일이 없으면 ▾ 메뉴에 안내와 [프로그램 경로 설정…]이 나옵니다.
+- DB 구조 변경 없음 (DB v5 그대로).
+
 ## 4-3단계 추가 (엑셀 내보내기)
 
 - [파일 → 엑셀로 내보내기…] (메인 화면), [엑셀로 내보내기] 버튼 (완료 프로젝트 화면).
@@ -122,6 +130,8 @@ dotnet publish -c Release -r win-x64 --self-contained false -o D:\Voltaic\Projec
 | `Data\SelfTest.vb` | 잠금 규칙 자체 시험 |
 | `Export\XlsxWriter.vb` | .xlsx 파일 만들기 (패키지 없이) |
 | `Export\Exporter.vb` | 내보낼 내용 (프로젝트 · 목록 · 연락처) |
+| `UI\ProgramLauncher.vb` | 연결 프로그램 경로 · 실행 |
+| `UI\ProgramPathsForm.vb` | 프로그램 경로 설정 창 |
 | `UI\ExportForm.vb` | 엑셀로 내보내기 창 |
 | `UI\TodoHistoryForm.vb` | 할 일 변경 이력 · 복원 |
 | `UI\MainForm.vb` | 1단계 시작 창 |
