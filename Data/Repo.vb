@@ -141,7 +141,7 @@ FROM Tasks t WHERE t.ProjectId = $id ORDER BY t.SortOrder, t.Id;")
             End Using
 
             Using k = NewCmd(c, "
-SELECT ct.Name, ct.Position, pm.Role, pm.WorkField, co.Name, co.Kind
+SELECT ct.Name, ct.Position, pm.Role, pm.WorkField, co.Name, co.Kind, pm.Id, ct.Id
 FROM ProjectMembers pm
 JOIN Contacts ct ON ct.Id = pm.ContactId
 JOIN Companies co ON co.Id = ct.CompanyId
@@ -152,7 +152,7 @@ ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, pm.SortOrder, pm.Id;")
                     While r.Read()
                         p.Members.Add(New MemberLine With {
                             .Name = Txt(r, 0), .Position = Txt(r, 1), .Role = Txt(r, 2), .WorkField = Txt(r, 3),
-                            .CompanyName = Txt(r, 4), .CompanyKind = Txt(r, 5)})
+                            .CompanyName = Txt(r, 4), .CompanyKind = Txt(r, 5), .Id = r.GetInt64(6), .ContactId = r.GetInt64(7)})
                     End While
                 End Using
             End Using
@@ -164,7 +164,8 @@ SELECT pc.Role, co.Name, COALESCE(NULLIF(pc.WorkField, ''), co.Field),
        (SELECT ct.OfficePhone FROM ProjectMembers pm JOIN Contacts ct ON ct.Id = pm.ContactId
          WHERE pm.ProjectId = pc.ProjectId AND ct.CompanyId = co.Id ORDER BY pm.SortOrder, pm.Id LIMIT 1),
        (SELECT ct.MobilePhone FROM ProjectMembers pm JOIN Contacts ct ON ct.Id = pm.ContactId
-         WHERE pm.ProjectId = pc.ProjectId AND ct.CompanyId = co.Id ORDER BY pm.SortOrder, pm.Id LIMIT 1)
+         WHERE pm.ProjectId = pc.ProjectId AND ct.CompanyId = co.Id ORDER BY pm.SortOrder, pm.Id LIMIT 1),
+       pc.Id
 FROM ProjectCompanies pc
 JOIN Companies co ON co.Id = pc.CompanyId
 WHERE pc.ProjectId = $id
@@ -174,7 +175,7 @@ ORDER BY pc.SortOrder, pc.Id;")
                     While r.Read()
                         Dim pl As New PartnerLine With {
                             .Role = Txt(r, 0), .CompanyName = Txt(r, 1), .Field = Txt(r, 2),
-                            .Contacts = Txt(r, 3), .Office = Txt(r, 4), .Mobile = Txt(r, 5)}
+                            .Contacts = Txt(r, 3), .Office = Txt(r, 4), .Mobile = Txt(r, 5), .Id = r.GetInt64(6)}
                         p.Partners.Add(pl)
                         If pl.Role = "발주처" AndAlso p.Client = "" Then p.Client = pl.CompanyName
                     End While
@@ -649,6 +650,256 @@ ORDER BY ChangedAt DESC, Id DESC;")
 
     Private Function JoinLog(vals As String()) As String
         Return String.Join(" · ", vals.Where(Function(v) v <> ""))
+    End Function
+
+    ' ---------------- 프로젝트 담당자 편집 ----------------
+
+    ''' <summary>DB가 거부한 이유를 사람이 읽을 말로 바꾼다.</summary>
+    Public Function FriendlyError(ex As Exception) As String
+        Dim msg = ex.Message
+        If msg.Contains("FOREIGN KEY") Then Return "다른 곳(프로젝트·로그 등)에서 쓰고 있어 처리할 수 없습니다."
+        ' 트리거 메시지는 "SQLite Error 19: '...'" 형태
+        Dim q1 = msg.IndexOf("'"c)
+        Dim q2 = msg.LastIndexOf("'"c)
+        If q1 >= 0 AndAlso q2 > q1 Then Return msg.Substring(q1 + 1, q2 - q1 - 1)
+        Return msg
+    End Function
+
+    Public Sub AddMember(projectId As Long, contactId As Long, role As String, workField As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "SELECT COUNT(*) FROM ProjectMembers WHERE ProjectId = $p AND ContactId = $c;")
+                Param(k, "$p", projectId)
+                Param(k, "$c", contactId)
+                If Convert.ToInt32(k.ExecuteScalar()) > 0 Then
+                    Throw New InvalidOperationException("이미 이 프로젝트의 담당자입니다. 역할을 바꾸려면 [수정]을 쓰세요.")
+                End If
+            End Using
+            Using k = NewCmd(c, "
+INSERT INTO ProjectMembers (ProjectId, ContactId, Role, WorkField, SortOrder)
+VALUES ($p, $c, $r, $f, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM ProjectMembers WHERE ProjectId = $p));")
+                Param(k, "$p", projectId)
+                Param(k, "$c", contactId)
+                Param(k, "$r", TextOrNull(role))
+                Param(k, "$f", TextOrNull(workField))
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    Public Sub UpdateMember(memberId As Long, role As String, workField As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "UPDATE ProjectMembers SET Role = $r, WorkField = $f WHERE Id = $id;")
+                Param(k, "$id", memberId)
+                Param(k, "$r", TextOrNull(role))
+                Param(k, "$f", TextOrNull(workField))
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>프로젝트에서 빼기만 한다. 연락처와 그 사람이 쓴 로그는 그대로 남는다.</summary>
+    Public Sub RemoveMember(memberId As Long)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "DELETE FROM ProjectMembers WHERE Id = $id;")
+                Param(k, "$id", memberId)
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ' ---------------- 관계사 편집 ----------------
+
+    ''' <summary>관계사 추가. 담당자를 고르면 프로젝트 담당자로도 연결한다 (이미 있으면 건너뜀).</summary>
+    Public Sub AddPartner(projectId As Long, role As String, companyId As Long, contactId As Long?, workField As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                Using k = NewCmd(c, "
+INSERT INTO ProjectCompanies (ProjectId, CompanyId, Role, WorkField, SortOrder)
+VALUES ($p, $c, $r, $f, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM ProjectCompanies WHERE ProjectId = $p));", tx)
+                    Param(k, "$p", projectId)
+                    Param(k, "$c", companyId)
+                    Param(k, "$r", role)
+                    Param(k, "$f", TextOrNull(workField))
+                    k.ExecuteNonQuery()
+                End Using
+                If contactId.HasValue Then
+                    Using k = NewCmd(c, "
+INSERT INTO ProjectMembers (ProjectId, ContactId, Role, WorkField, SortOrder)
+SELECT $p, $c, $r, $f, (SELECT COALESCE(MAX(SortOrder), 99) + 1 FROM ProjectMembers WHERE ProjectId = $p)
+WHERE NOT EXISTS (SELECT 1 FROM ProjectMembers WHERE ProjectId = $p AND ContactId = $c);", tx)
+                        Param(k, "$p", projectId)
+                        Param(k, "$c", contactId.Value)
+                        Param(k, "$r", role)
+                        Param(k, "$f", TextOrNull(workField))
+                        k.ExecuteNonQuery()
+                    End Using
+                End If
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>관계사 연결만 뺀다. 그 업체 담당자는 프로젝트 담당자 목록에 남는다 (로그 기록용).</summary>
+    Public Sub RemovePartner(projectCompanyId As Long)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "DELETE FROM ProjectCompanies WHERE Id = $id;")
+                Param(k, "$id", projectCompanyId)
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ' ---------------- 연락처 관리: 업체 ----------------
+
+    ''' <summary>업체 목록 (구분 "" = 전체). 검색어는 업체명·분야·담당자 이름·전화번호.</summary>
+    Public Function ListCompanyRows(kind As String, search As String) As List(Of CompanyRow)
+        Dim q = If(search, "").Trim()
+        Dim list As New List(Of CompanyRow)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+SELECT co.Id, co.Name, co.Kind, co.Field, co.MainPhone,
+       (SELECT COUNT(*) FROM Contacts ct WHERE ct.CompanyId = co.Id),
+       (SELECT COUNT(DISTINCT x.ProjectId) FROM (
+            SELECT pc.ProjectId FROM ProjectCompanies pc WHERE pc.CompanyId = co.Id
+            UNION
+            SELECT pm.ProjectId FROM ProjectMembers pm JOIN Contacts ct ON ct.Id = pm.ContactId WHERE ct.CompanyId = co.Id) x)
+FROM Companies co
+WHERE ($kind = '' OR co.Kind = $kind)
+  AND ($q = '' OR co.Name LIKE $like OR co.Field LIKE $like OR co.MainPhone LIKE $like
+       OR EXISTS (SELECT 1 FROM Contacts ct WHERE ct.CompanyId = co.Id
+                   AND (ct.Name LIKE $like OR ct.OfficePhone LIKE $like OR ct.MobilePhone LIKE $like)))
+ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, co.Kind, co.Name;")
+                Param(k, "$kind", If(kind, ""))
+                Param(k, "$q", q)
+                Param(k, "$like", "%" & q & "%")
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New CompanyRow With {
+                            .Id = r.GetInt64(0), .Name = Txt(r, 1), .Kind = Txt(r, 2), .Field = Txt(r, 3), .MainPhone = Txt(r, 4),
+                            .ContactCount = r.GetInt32(5), .ProjectCount = r.GetInt32(6)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    Public Function GetCompany(id As Long) As CompanyFull
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "SELECT Id, Name, Kind, Field, MainPhone, Fax, Address, Memo FROM Companies WHERE Id = $id;")
+                Param(k, "$id", id)
+                Using r = k.ExecuteReader()
+                    If Not r.Read() Then Return Nothing
+                    Return New CompanyFull With {
+                        .Id = r.GetInt64(0), .Name = Txt(r, 1), .Kind = Txt(r, 2), .Field = Txt(r, 3),
+                        .MainPhone = Txt(r, 4), .Fax = Txt(r, 5), .Address = Txt(r, 6), .Memo = Txt(r, 7)}
+                End Using
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>Id = 0 이면 새로 만들고, 아니면 고친다. 업체 Id를 돌려준다.</summary>
+    Public Function SaveCompany(co As CompanyFull) As Long
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Dim sql = If(co.Id = 0,
+                "INSERT INTO Companies (Name, Kind, Field, MainPhone, Fax, Address, Memo) VALUES ($n, $k, $f, $p, $x, $a, $m) RETURNING Id;",
+                "UPDATE Companies SET Name = $n, Kind = $k, Field = $f, MainPhone = $p, Fax = $x, Address = $a, Memo = $m WHERE Id = $id RETURNING Id;")
+            Using k = NewCmd(c, sql)
+                Param(k, "$id", co.Id)
+                Param(k, "$n", co.Name.Trim())
+                Param(k, "$k", TextOrNull(co.Kind))
+                Param(k, "$f", TextOrNull(co.Field))
+                Param(k, "$p", TextOrNull(co.MainPhone))
+                Param(k, "$x", TextOrNull(co.Fax))
+                Param(k, "$a", TextOrNull(co.Address))
+                Param(k, "$m", TextOrNull(co.Memo))
+                Return Convert.ToInt64(k.ExecuteScalar())
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>담당자가 있거나 프로젝트에 쓰인 업체는 DB가 거부한다.</summary>
+    Public Sub DeleteCompany(id As Long)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "DELETE FROM Companies WHERE Id = $id;")
+                Param(k, "$id", id)
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ' ---------------- 연락처 관리: 담당자 ----------------
+
+    Public Function ListCompanyContacts(companyId As Long) As List(Of ContactFull)
+        Dim list As New List(Of ContactFull)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "SELECT Id, CompanyId, Name, Position, OfficePhone, MobilePhone, Memo FROM Contacts WHERE CompanyId = $c ORDER BY Name;")
+                Param(k, "$c", companyId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New ContactFull With {
+                            .Id = r.GetInt64(0), .CompanyId = r.GetInt64(1), .Name = Txt(r, 2), .Position = Txt(r, 3),
+                            .OfficePhone = Txt(r, 4), .MobilePhone = Txt(r, 5), .Memo = Txt(r, 6)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ''' <summary>Id = 0 이면 새로 만들고, 아니면 고친다. 자사 직원은 전화번호를 비운다.</summary>
+    Public Function SaveContactFull(ct As ContactFull, isOwnStaff As Boolean) As Long
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Dim sql = If(ct.Id = 0,
+                "INSERT INTO Contacts (CompanyId, Name, Position, OfficePhone, MobilePhone, Memo) VALUES ($co, $n, $pos, $o, $m, $memo) RETURNING Id;",
+                "UPDATE Contacts SET Name = $n, Position = $pos, OfficePhone = $o, MobilePhone = $m, Memo = $memo WHERE Id = $id RETURNING Id;")
+            Using k = NewCmd(c, sql)
+                Param(k, "$id", ct.Id)
+                Param(k, "$co", ct.CompanyId)
+                Param(k, "$n", ct.Name.Trim())
+                Param(k, "$pos", TextOrNull(ct.Position))
+                Param(k, "$o", If(isOwnStaff, DBNull.Value, TextOrNull(ct.OfficePhone)))
+                Param(k, "$m", If(isOwnStaff, DBNull.Value, TextOrNull(ct.MobilePhone)))
+                Param(k, "$memo", TextOrNull(ct.Memo))
+                Return Convert.ToInt64(k.ExecuteScalar())
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>프로젝트 담당자이거나 로그에 쓰인 사람은 DB가 거부한다.</summary>
+    Public Sub DeleteContact(id As Long)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "DELETE FROM Contacts WHERE Id = $id;")
+                Param(k, "$id", id)
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>이 업체가 관계사이거나 이 업체 사람이 담당자인 진행 중 프로젝트.</summary>
+    Public Function CompanyProjects(companyId As Long) As List(Of CompanyProjectLine)
+        Dim list As New List(Of CompanyProjectLine)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+SELECT p.ProjectNo, p.Name, p.Status,
+       (SELECT group_concat(pc.Role, ', ') FROM ProjectCompanies pc WHERE pc.ProjectId = p.Id AND pc.CompanyId = $c),
+       (SELECT group_concat(ct.Name, ', ') FROM ProjectMembers pm JOIN Contacts ct ON ct.Id = pm.ContactId
+         WHERE pm.ProjectId = p.Id AND ct.CompanyId = $c)
+FROM Projects p
+WHERE EXISTS (SELECT 1 FROM ProjectCompanies pc WHERE pc.ProjectId = p.Id AND pc.CompanyId = $c)
+   OR EXISTS (SELECT 1 FROM ProjectMembers pm JOIN Contacts ct ON ct.Id = pm.ContactId
+               WHERE pm.ProjectId = p.Id AND ct.CompanyId = $c)
+ORDER BY p.ProjectNo DESC;")
+                Param(k, "$c", companyId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New CompanyProjectLine With {
+                            .ProjectNo = Txt(r, 0), .Name = Txt(r, 1), .Status = Txt(r, 2), .Role = Txt(r, 3), .People = Txt(r, 4)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
     End Function
 
 End Module

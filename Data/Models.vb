@@ -110,6 +110,8 @@ Public Class TaskLine
 End Class
 
 Public Class MemberLine
+    Public Property Id As Long
+    Public Property ContactId As Long
     Public Property Name As String = ""
     Public Property Position As String = ""
     Public Property Role As String = ""
@@ -119,6 +121,7 @@ Public Class MemberLine
 End Class
 
 Public Class PartnerLine
+    Public Property Id As Long
     Public Property Role As String = ""
     Public Property CompanyName As String = ""
     Public Property Field As String = ""
@@ -179,4 +182,45 @@ Public Class NewProjectData
     Public Property Tasks As New List(Of NewTask)
     Public Property Members As New List(Of NewMember)
     Public Property Partners As New List(Of NewPartner)
+End Class
+
+' ---------------- 연락처 관리 ----------------
+
+Public Class CompanyRow
+    Public Property Id As Long
+    Public Property Name As String = ""
+    Public Property Kind As String = ""
+    Public Property Field As String = ""
+    Public Property MainPhone As String = ""
+    Public Property ContactCount As Integer
+    Public Property ProjectCount As Integer
+End Class
+
+Public Class CompanyFull
+    Public Property Id As Long
+    Public Property Name As String = ""
+    Public Property Kind As String = ""
+    Public Property Field As String = ""
+    Public Property MainPhone As String = ""
+    Public Property Fax As String = ""
+    Public Property Address As String = ""
+    Public Property Memo As String = ""
+End Class
+
+Public Class ContactFull
+    Public Property Id As Long
+    Public Property CompanyId As Long
+    Public Property Name As String = ""
+    Public Property Position As String = ""
+    Public Property OfficePhone As String = ""
+    Public Property MobilePhone As String = ""
+    Public Property Memo As String = ""
+End Class
+
+Public Class CompanyProjectLine
+    Public Property ProjectNo As String = ""
+    Public Property Name As String = ""
+    Public Property Status As String = ""
+    Public Property Role As String = ""
+    Public Property People As String = ""
 End Class

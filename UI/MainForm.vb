@@ -95,7 +95,7 @@ Public Class MainForm
     Private Function BuildToolbar() As Control
         Dim bar As New FlowLayoutPanel With {.Dock = DockStyle.Top, .AutoSize = True, .Padding = New Padding(10, 8, 10, 8), .BackColor = Color.White, .WrapContents = False}
         bar.Controls.Add(UiKit.MakeButton("+ 새 프로젝트", AddressOf OnNewProject, primary:=True))
-        bar.Controls.Add(UiKit.MakeButton("업체·담당자 추가", AddressOf OnNewContact))
+        bar.Controls.Add(UiKit.MakeButton("연락처 관리", AddressOf OnContacts))
         Dim btnCompleted = UiKit.MakeButton("완료 프로젝트 (준비 중)", Nothing)
         btnCompleted.Enabled = False
         bar.Controls.Add(btnCompleted)
@@ -163,10 +163,14 @@ Public Class MainForm
         AddHandler gridLogs.CellDoubleClick, AddressOf OnLogDoubleClick
         AddHandler lnkHistory.LinkClicked, AddressOf OnHistoryLink
 
-        UiKit.AddTextColumn(gridStaff, "이름", 30)
-        UiKit.AddTextColumn(gridStaff, "직책", 20)
-        UiKit.AddTextColumn(gridStaff, "역할", 25)
-        UiKit.AddTextColumn(gridStaff, "작업분야", 25)
+        UiKit.AddTextColumn(gridStaff, "이름", 22)
+        UiKit.AddTextColumn(gridStaff, "직책", 14)
+        UiKit.AddTextColumn(gridStaff, "소속", 24)
+        UiKit.AddTextColumn(gridStaff, "역할", 20)
+        UiKit.AddTextColumn(gridStaff, "작업분야", 20)
+        colStaffEdit = AddButtonColumn(gridStaff, "수정")
+        colStaffRemove = AddButtonColumn(gridStaff, "제외")
+        AddHandler gridStaff.CellContentClick, AddressOf OnStaffCellClick
 
         UiKit.AddTextColumn(gridPartners, "구분", 0, 72)
         UiKit.AddTextColumn(gridPartners, "업체", 30)
@@ -174,6 +178,8 @@ Public Class MainForm
         UiKit.AddTextColumn(gridPartners, "담당자", 22)
         UiKit.AddTextColumn(gridPartners, "사무실", 15)
         UiKit.AddTextColumn(gridPartners, "핸드폰", 15)
+        colPartnerRemove = AddButtonColumn(gridPartners, "제외")
+        AddHandler gridPartners.CellContentClick, AddressOf OnPartnerCellClick
 
         For Each g As DataGridView In {gridStaff, gridPartners}
             g.Anchor = AnchorStyles.Left Or AnchorStyles.Right
@@ -196,9 +202,10 @@ Public Class MainForm
         taskHead.Controls.Add(btnAddTask)
         detailBody.Controls.Add(taskHead)
         detailBody.Controls.Add(BuildTaskArea())
-        detailBody.Controls.Add(UiKit.SectionLabel("프로젝트 담당자 (자사)"))
+        detailBody.Controls.Add(SectionWithButton("프로젝트 담당자", "+ 담당자 추가", AddressOf OnAddMember))
+        detailBody.Controls.Add(UiKit.NoteLabel("로그를 쓸 때 여기 있는 사람 중에서 고릅니다. 제외해도 그 사람이 쓴 로그는 남습니다."))
         detailBody.Controls.Add(gridStaff)
-        detailBody.Controls.Add(UiKit.SectionLabel("발주처 · 원청 · 협력사 · 시공 · 감리"))
+        detailBody.Controls.Add(SectionWithButton("발주처 · 원청 · 협력사 · 시공 · 감리", "+ 관계사 추가", AddressOf OnAddPartner))
         detailBody.Controls.Add(gridPartners)
         detailBody.Controls.Add(UiKit.SectionLabel("연결 폴더"))
         detailBody.Controls.Add(folderBar)
@@ -327,12 +334,14 @@ Public Class MainForm
 
         gridStaff.Rows.Clear()
         For Each m As MemberLine In p.Members
-            If m.CompanyKind = "자사" Then gridStaff.Rows.Add(m.Name, m.Position, m.Role, m.WorkField)
+            Dim i = gridStaff.Rows.Add(m.Name, m.Position, m.CompanyName, m.Role, m.WorkField)
+            gridStaff.Rows(i).Tag = m
         Next
 
         gridPartners.Rows.Clear()
         For Each pl As PartnerLine In p.Partners
-            gridPartners.Rows.Add(pl.Role, pl.CompanyName, pl.Field, pl.Contacts, pl.Office, pl.Mobile)
+            Dim i = gridPartners.Rows.Add(pl.Role, pl.CompanyName, pl.Field, pl.Contacts, pl.Office, pl.Mobile)
+            gridPartners.Rows(i).Tag = pl
         Next
 
         For Each g As DataGridView In {gridStaff, gridPartners}
@@ -565,10 +574,105 @@ Public Class MainForm
         End Using
     End Sub
 
-    Private Sub OnNewContact(sender As Object, e As EventArgs)
-        Using f As New ContactQuickForm()
-            If f.ShowDialog(Me) = DialogResult.OK Then statusText.Text = "업체·담당자를 등록했습니다."
+    Private Sub OnContacts(sender As Object, e As EventArgs)
+        Using f As New ContactsForm()
+            f.ShowDialog(Me)
         End Using
+        ' 연락처에서 이름·전화번호를 고쳤을 수 있으므로 다시 그린다
+        LoadList(currentProjectId)
+    End Sub
+
+    ' ================= 담당자·관계사 편집 =================
+
+    Private colStaffEdit As DataGridViewButtonColumn
+    Private colStaffRemove As DataGridViewButtonColumn
+    Private colPartnerRemove As DataGridViewButtonColumn
+    ''' <summary>제외는 같은 버튼을 두 번 눌러야 실행 (알림 창 대신).</summary>
+    Private pendingRemove As String = ""
+
+    Private Shared Function AddButtonColumn(g As DataGridView, caption As String) As DataGridViewButtonColumn
+        Dim col As New DataGridViewButtonColumn With {
+            .HeaderText = "", .Text = caption, .UseColumnTextForButtonValue = True,
+            .Width = 52, .AutoSizeMode = DataGridViewAutoSizeColumnMode.None}
+        g.Columns.Add(col)
+        Return col
+    End Function
+
+    Private Shared Function SectionWithButton(caption As String, buttonText As String, handler As EventHandler) As Control
+        Dim head As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False}
+        head.Controls.Add(UiKit.SectionLabel(caption))
+        Dim b = UiKit.MakeButton(buttonText, handler)
+        b.Margin = New Padding(12, 8, 0, 0)
+        head.Controls.Add(b)
+        Return head
+    End Function
+
+    Private Sub OnAddMember(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Using f As New MemberForm(currentProjectId)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                ShowDetail(currentProjectId)
+                statusText.Text = "담당자를 추가했습니다."
+            End If
+        End Using
+    End Sub
+
+    Private Sub OnAddPartner(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Using f As New PartnerForm(currentProjectId)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                LoadList(currentProjectId)
+                statusText.Text = "관계사를 추가했습니다."
+            End If
+        End Using
+    End Sub
+
+    Private Sub OnStaffCellClick(sender As Object, e As DataGridViewCellEventArgs)
+        If e.RowIndex < 0 Then Return
+        Dim m = TryCast(gridStaff.Rows(e.RowIndex).Tag, MemberLine)
+        If m Is Nothing Then Return
+        If e.ColumnIndex = colStaffEdit.Index Then
+            Using f As New MemberForm(currentProjectId, m)
+                If f.ShowDialog(Me) = DialogResult.OK Then ShowDetail(currentProjectId)
+            End Using
+        ElseIf e.ColumnIndex = colStaffRemove.Index Then
+            Dim key = "m" & m.Id
+            If pendingRemove <> key Then
+                pendingRemove = key
+                statusText.Text = $"{m.Name}: [제외]를 한 번 더 누르면 이 프로젝트 담당자에서 뺍니다. (연락처와 로그는 남음)"
+                Return
+            End If
+            pendingRemove = ""
+            Try
+                Repo.RemoveMember(m.Id)
+                ShowDetail(currentProjectId)
+                statusText.Text = $"{m.Name}을(를) 프로젝트 담당자에서 뺐습니다."
+            Catch ex As Exception
+                AppLog.Write("RemoveMember", ex)
+                statusText.Text = "제외하지 못했습니다: " & Repo.FriendlyError(ex)
+            End Try
+        End If
+    End Sub
+
+    Private Sub OnPartnerCellClick(sender As Object, e As DataGridViewCellEventArgs)
+        If e.RowIndex < 0 OrElse e.ColumnIndex <> colPartnerRemove.Index Then Return
+        Dim pl = TryCast(gridPartners.Rows(e.RowIndex).Tag, PartnerLine)
+        If pl Is Nothing Then Return
+        Dim key = "p" & pl.Id
+        If pendingRemove <> key Then
+            pendingRemove = key
+            statusText.Text = $"{pl.CompanyName} ({pl.Role}): [제외]를 한 번 더 누르면 관계사에서 뺍니다. (업체 담당자는 프로젝트 담당자에 남음)"
+            Return
+        End If
+        pendingRemove = ""
+        Try
+            Repo.RemovePartner(pl.Id)
+            LoadList(currentProjectId)
+            statusText.Text = $"{pl.CompanyName}을(를) 관계사에서 뺐습니다."
+        Catch ex As Exception
+            AppLog.Write("RemovePartner", ex)
+            statusText.Text = "제외하지 못했습니다: " & Repo.FriendlyError(ex)
+        End Try
     End Sub
 
     Private Sub OnBackup(sender As Object, e As EventArgs)
