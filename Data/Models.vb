@@ -99,6 +99,8 @@ Public Class ProjectSummary
     Public Property Client As String = ""
     Public Property StartDate As String = ""
     Public Property DueDate As String = ""
+    ''' <summary>완료됐지만 설계변경 중이라 진행 DB에 있는 프로젝트.</summary>
+    Public Property InChange As Boolean
 End Class
 
 Public Class TaskLine
@@ -144,6 +146,9 @@ Public Class ProjectDetail
     Public Property TodoDone As Integer
     Public Property TodoTotal As Integer
     Public Property StatusHistoryCount As Integer
+    Public Property OpenChangeId As Long
+    Public Property OpenChangeNo As String = ""
+    Public Property CompletedAt As String = ""
     Public Property Tasks As New List(Of TaskLine)
     Public Property Members As New List(Of MemberLine)
     Public Property Partners As New List(Of PartnerLine)
@@ -240,4 +245,59 @@ Public Class StatusLine
             Return If(OldStatus = "", $"등록 ({NewStatus})", $"{OldStatus} → {NewStatus}")
         End Get
     End Property
+End Class
+
+' ---------------- 할 일 · 설계변경 · 완료 ----------------
+
+Public Class TodoLine
+    Public Property Id As Long
+    Public Property Text As String = ""
+    Public Property IsDone As Boolean
+    Public Property DoneAt As String = ""
+    Public Property DoneByName As String = ""
+    Public Property AddedInChange As String = ""
+End Class
+
+Public Class DesignChangeLine
+    Public Property Id As Long
+    Public Property ChangeNo As String = ""
+    Public Property ChangeDate As String = ""
+    Public Property Reason As String = ""
+    Public Property Requester As String = ""
+    Public Property ClosedAt As String = ""
+End Class
+
+Public Class CompletionLine
+    Public Property Kind As String = ""
+    Public Property CompletedDate As String = ""
+    Public Property ByName As String = ""
+    Public Property Memo As String = ""
+    Public Property OpenTodos As String = ""
+    Public Property TaskSummary As String = ""
+End Class
+
+Public Class RevisionLine
+    Public Property RevNo As String = ""
+    Public Property RevDate As String = ""
+    Public Property Content As String = ""
+    Public Property ChangeNo As String = ""
+End Class
+
+Public Class ProjectLogLine
+    Public Property LogDate As String = ""
+    Public Property TaskTitle As String = ""
+    Public Property Category As String = ""
+    Public Property ContactName As String = ""
+    Public Property Content As String = ""
+    Public Property ChangeNo As String = ""
+End Class
+
+Public Class CompletedRow
+    Public Property Id As Long
+    Public Property ProjectNo As String = ""
+    Public Property Name As String = ""
+    Public Property Client As String = ""
+    Public Property CompletedAt As String = ""
+    Public Property ChangeCount As Integer
+    Public Property OpenTodoCount As Integer
 End Class

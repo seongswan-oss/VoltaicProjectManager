@@ -51,8 +51,8 @@ Public Class TaskAddForm
     Private ReadOnly txtDesc As New TextBox With {.Width = 420, .Multiline = True, .Height = 70}
     Private ReadOnly lblMessage As New Label With {.AutoSize = True, .ForeColor = UiKit.ErrorRed}
 
-    Public Sub New()
-        Text = "업무 추가"
+    Public Sub New(Optional titleText As String = "업무 추가", Optional fieldCaption As String = "업무명 *", Optional withDescription As Boolean = True)
+        Text = titleText
         Font = UiKit.BaseFont()
         FormBorderStyle = FormBorderStyle.FixedDialog
         MaximizeBox = False
@@ -63,8 +63,10 @@ Public Class TaskAddForm
         Padding = New Padding(16)
 
         Dim t As New TableLayoutPanel With {.AutoSize = True, .ColumnCount = 2, .Dock = DockStyle.Fill}
-        t.Controls.Add(UiKit.FieldLabel("업무명 *"), 0, 0) : t.Controls.Add(txtTitle, 1, 0)
-        t.Controls.Add(UiKit.FieldLabel("설명"), 0, 1) : t.Controls.Add(txtDesc, 1, 1)
+        t.Controls.Add(UiKit.FieldLabel(fieldCaption), 0, 0) : t.Controls.Add(txtTitle, 1, 0)
+        If withDescription Then
+            t.Controls.Add(UiKit.FieldLabel("설명"), 0, 1) : t.Controls.Add(txtDesc, 1, 1)
+        End If
         t.Controls.Add(lblMessage, 1, 2)
         Dim bar As New FlowLayoutPanel With {.AutoSize = True, .FlowDirection = FlowDirection.RightToLeft, .Anchor = AnchorStyles.Right}
         Dim btnOk = UiKit.MakeButton("추가", AddressOf OnOk, primary:=True)
@@ -80,7 +82,7 @@ Public Class TaskAddForm
 
     Private Sub OnOk(sender As Object, e As EventArgs)
         If TaskTitle = "" Then
-            lblMessage.Text = "업무명을 입력하세요."
+            lblMessage.Text = "내용을 입력하세요."
             txtTitle.Focus()
             Return
         End If

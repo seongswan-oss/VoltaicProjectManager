@@ -27,6 +27,11 @@ Public Module Repo
         Return If(r.IsDBNull(i), "", Convert.ToString(r.GetValue(i)))
     End Function
 
+    ''' <summary>dbPath 가 비면 진행 DB. 완료 프로젝트 화면은 완료 DB 경로를 넘긴다.</summary>
+    Private Function OpenDb(dbPath As String) As SqliteConnection
+        Return Database.Open(If(String.IsNullOrEmpty(dbPath), AppInfo.ProjectsDb, dbPath))
+    End Function
+
     ' ---------------- 설정 (AppState) ----------------
 
     Public Function GetSetting(key As String) As String
@@ -62,6 +67,10 @@ Public Module Repo
                     End While
                 End Using
             End Using
+            ' 설계변경 중 (상태는 '완료'이지만 진행 DB에 있음)
+            Using k = NewCmd(c, "SELECT COUNT(DISTINCT ProjectId) FROM DesignChanges WHERE ClosedAt IS NULL;")
+                d("__dc") = Convert.ToInt32(k.ExecuteScalar())
+            End Using
         End Using
         Return d
     End Function
@@ -75,10 +84,12 @@ Public Module Repo
         Const Sql As String = "
 SELECT p.Id, p.ProjectNo, p.Name, p.Status, p.Stage, p.StartDate, p.DueDate,
        (SELECT co.Name FROM ProjectCompanies pc JOIN Companies co ON co.Id = pc.CompanyId
-         WHERE pc.ProjectId = p.Id AND pc.Role = '발주처' ORDER BY pc.SortOrder, pc.Id LIMIT 1) AS Client
+         WHERE pc.ProjectId = p.Id AND pc.Role = '발주처' ORDER BY pc.SortOrder, pc.Id LIMIT 1) AS Client,
+       EXISTS (SELECT 1 FROM DesignChanges dc WHERE dc.ProjectId = p.Id AND dc.ClosedAt IS NULL) AS InChange
 FROM Projects p
-WHERE p.Status <> '완료'
-  AND ($status = '' OR p.Status = $status)
+WHERE (p.Status <> '완료' OR EXISTS (SELECT 1 FROM DesignChanges dc WHERE dc.ProjectId = p.Id AND dc.ClosedAt IS NULL))
+  AND ($status = '' OR p.Status = $status
+       OR ($status = '__dc' AND EXISTS (SELECT 1 FROM DesignChanges dc WHERE dc.ProjectId = p.Id AND dc.ClosedAt IS NULL)))
   AND ($q = ''
        OR p.ProjectNo LIKE $like OR p.Name LIKE $like
        OR EXISTS (SELECT 1 FROM ProjectCompanies pc JOIN Companies co ON co.Id = pc.CompanyId
@@ -98,7 +109,8 @@ ORDER BY CASE WHEN p.DueDate IS NULL OR p.DueDate = '' THEN 1 ELSE 0 END, p.DueD
                     While r.Read()
                         list.Add(New ProjectSummary With {
                             .Id = r.GetInt64(0), .ProjectNo = Txt(r, 1), .Name = Txt(r, 2), .Status = Txt(r, 3),
-                            .Stage = Txt(r, 4), .StartDate = Txt(r, 5), .DueDate = Txt(r, 6), .Client = Txt(r, 7)})
+                            .Stage = Txt(r, 4), .StartDate = Txt(r, 5), .DueDate = Txt(r, 6), .Client = Txt(r, 7),
+                            .InChange = (r.GetInt64(8) <> 0)})
                     End While
                 End Using
             End Using
@@ -107,14 +119,17 @@ ORDER BY CASE WHEN p.DueDate IS NULL OR p.DueDate = '' THEN 1 ELSE 0 END, p.DueD
     End Function
 
     ''' <summary>상세 화면용. 없으면 Nothing.</summary>
-    Public Function GetProject(id As Long) As ProjectDetail
+    Public Function GetProject(id As Long, Optional dbPath As String = "") As ProjectDetail
         Dim p As ProjectDetail = Nothing
-        Using c = Database.Open(AppInfo.ProjectsDb)
+        Using c = OpenDb(dbPath)
             Using k = NewCmd(c, "
 SELECT Id, ProjectNo, Name, Status, Stage, BuildingUse, StartDate, DueDate, FolderPath, Memo,
        (SELECT COUNT(*) FROM Todos WHERE ProjectId = $id AND IsDone = 1),
        (SELECT COUNT(*) FROM Todos WHERE ProjectId = $id),
-       (SELECT COUNT(*) FROM ProjectStatusHistory WHERE ProjectId = $id)
+       (SELECT COUNT(*) FROM ProjectStatusHistory WHERE ProjectId = $id),
+       (SELECT Id FROM DesignChanges WHERE ProjectId = $id AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1),
+       (SELECT ChangeNo FROM DesignChanges WHERE ProjectId = $id AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1),
+       CompletedAt
 FROM Projects WHERE Id = $id;")
                 Param(k, "$id", id)
                 Using r = k.ExecuteReader()
@@ -122,7 +137,8 @@ FROM Projects WHERE Id = $id;")
                     p = New ProjectDetail With {
                         .Id = r.GetInt64(0), .ProjectNo = Txt(r, 1), .Name = Txt(r, 2), .Status = Txt(r, 3),
                         .Stage = Txt(r, 4), .BuildingUse = Txt(r, 5), .StartDate = Txt(r, 6), .DueDate = Txt(r, 7),
-                        .FolderPath = Txt(r, 8), .Memo = Txt(r, 9), .TodoDone = r.GetInt32(10), .TodoTotal = r.GetInt32(11), .StatusHistoryCount = r.GetInt32(12)}
+                        .FolderPath = Txt(r, 8), .Memo = Txt(r, 9), .TodoDone = r.GetInt32(10), .TodoTotal = r.GetInt32(11), .StatusHistoryCount = r.GetInt32(12),
+                        .OpenChangeId = If(r.IsDBNull(13), 0L, r.GetInt64(13)), .OpenChangeNo = Txt(r, 14), .CompletedAt = Txt(r, 15)}
                 End Using
             End Using
 
@@ -444,8 +460,9 @@ WHERE Id = $id;")
     Public Function AddTask(projectId As Long, title As String, description As String) As Long
         Using c = Database.Open(AppInfo.ProjectsDb)
             Using k = NewCmd(c, "
-INSERT INTO Tasks (ProjectId, Title, Description, SortOrder)
-VALUES ($p, $t, $d, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Tasks WHERE ProjectId = $p))
+INSERT INTO Tasks (ProjectId, Title, Description, SortOrder, DesignChangeId)
+VALUES ($p, $t, $d, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Tasks WHERE ProjectId = $p),
+        (SELECT Id FROM DesignChanges WHERE ProjectId = $p AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1))
 RETURNING Id;")
                 Param(k, "$p", projectId)
                 Param(k, "$t", title.Trim())
@@ -456,9 +473,9 @@ RETURNING Id;")
     End Function
 
     ''' <summary>이 프로젝트에 연결된 사람 (자사 먼저). 로그 담당자·처리한 사람 콤보용.</summary>
-    Public Function ListProjectPeople(projectId As Long) As List(Of ContactItem)
+    Public Function ListProjectPeople(projectId As Long, Optional dbPath As String = "") As List(Of ContactItem)
         Dim list As New List(Of ContactItem)
-        Using c = Database.Open(AppInfo.ProjectsDb)
+        Using c = OpenDb(dbPath)
             Using k = NewCmd(c, "
 SELECT ct.Id, ct.Name, ct.Position, co.Id, co.Name, co.Kind, pm.Role
 FROM ProjectMembers pm
@@ -481,9 +498,9 @@ ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, pm.SortOrder, pm.Id;")
 
     ' ---------------- 업무 로그 ----------------
 
-    Public Function ListTaskLogs(taskId As Long) As List(Of LogLine)
+    Public Function ListTaskLogs(taskId As Long, Optional dbPath As String = "") As List(Of LogLine)
         Dim list As New List(Of LogLine)
-        Using c = Database.Open(AppInfo.ProjectsDb)
+        Using c = OpenDb(dbPath)
             Using k = NewCmd(c, "
 SELECT l.Id, l.LogDate, l.Category, l.ContactId, ct.Name, l.Content,
        (SELECT COUNT(*) FROM TaskLogHistory h WHERE h.TaskLogId = l.Id AND h.Action = '수정')
@@ -518,8 +535,8 @@ ORDER BY l.LogDate DESC, l.Id DESC;")
         Return list
     End Function
 
-    Public Function DeletedLogCount(taskId As Long) As Integer
-        Using c = Database.Open(AppInfo.ProjectsDb)
+    Public Function DeletedLogCount(taskId As Long, Optional dbPath As String = "") As Integer
+        Using c = OpenDb(dbPath)
             Using k = NewCmd(c, "SELECT COUNT(*) FROM TaskLogHistory WHERE TaskId = $t AND Action = '삭제';")
                 Param(k, "$t", taskId)
                 Return Convert.ToInt32(k.ExecuteScalar())
@@ -554,7 +571,12 @@ ORDER BY l.LogDate DESC, l.Id DESC;")
             Using tx = c.BeginTransaction()
                 SetEditor(c, tx, contactId, "")
                 Dim id As Long
-                Using k = NewCmd(c, "INSERT INTO TaskLogs (TaskId, LogDate, Category, ContactId, Content) VALUES ($t, $d, $g, $p, $c) RETURNING Id;", tx)
+                Using k = NewCmd(c, "
+INSERT INTO TaskLogs (TaskId, LogDate, Category, ContactId, Content, DesignChangeId)
+VALUES ($t, $d, $g, $p, $c,
+        (SELECT dc.Id FROM DesignChanges dc JOIN Tasks t ON t.ProjectId = dc.ProjectId
+          WHERE t.Id = $t AND dc.ClosedAt IS NULL ORDER BY dc.Id DESC LIMIT 1))
+RETURNING Id;", tx)
                     Param(k, "$t", taskId)
                     Param(k, "$d", logDate)
                     Param(k, "$g", TextOrNull(category))
@@ -605,9 +627,9 @@ WHERE Id = $id;", tx)
     End Sub
 
     ''' <summary>변경 이력 (최신순). logId 가 0 이면 업무 전체 (삭제된 로그 포함).</summary>
-    Public Function ListHistory(taskId As Long, logId As Long) As List(Of HistoryLine)
+    Public Function ListHistory(taskId As Long, logId As Long, Optional dbPath As String = "") As List(Of HistoryLine)
         Dim list As New List(Of HistoryLine)
-        Using c = Database.Open(AppInfo.ProjectsDb)
+        Using c = OpenDb(dbPath)
             Using k = NewCmd(c, "
 SELECT TaskLogId, ChangedAt, Action, ByName, PcUser, Reason,
        OldLogDate, OldCategory, OldContactName, OldContent,
@@ -773,9 +795,9 @@ WHERE NOT EXISTS (SELECT 1 FROM ProjectMembers WHERE ProjectId = $p AND ContactI
         End Using
     End Sub
 
-    Public Function ListStatusHistory(projectId As Long) As List(Of StatusLine)
+    Public Function ListStatusHistory(projectId As Long, Optional dbPath As String = "") As List(Of StatusLine)
         Dim list As New List(Of StatusLine)
-        Using c = Database.Open(AppInfo.ProjectsDb)
+        Using c = OpenDb(dbPath)
             Using k = NewCmd(c, "
 SELECT StatusDate, OldStatus, NewStatus, ByName, PcUser, Reason, ChangedAt
 FROM ProjectStatusHistory WHERE ProjectId = $p
@@ -919,6 +941,184 @@ ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, co.Kind, co.Name;")
             End Using
         End Using
     End Sub
+
+    ' ---------------- 할 일 ----------------
+
+    Public Function ListTodos(projectId As Long, Optional dbPath As String = "") As List(Of TodoLine)
+        Dim list As New List(Of TodoLine)
+        Using c = OpenDb(dbPath)
+            Using k = NewCmd(c, "
+SELECT t.Id, t.Text, t.IsDone, t.DoneAt, t.DoneByName, dc.ChangeNo
+FROM Todos t LEFT JOIN DesignChanges dc ON dc.Id = t.DesignChangeId
+WHERE t.ProjectId = $p ORDER BY t.SortOrder, t.Id;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New TodoLine With {
+                            .Id = r.GetInt64(0), .Text = Txt(r, 1), .IsDone = (r.GetInt64(2) = 1),
+                            .DoneAt = Txt(r, 3), .DoneByName = Txt(r, 4), .AddedInChange = Txt(r, 5)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ''' <summary>할 일 추가. 설계변경 중이면 그 설계변경 표시가 붙는다.</summary>
+    Public Sub AddTodo(projectId As Long, text As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+INSERT INTO Todos (ProjectId, Text, SortOrder, DesignChangeId)
+VALUES ($p, $t, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Todos WHERE ProjectId = $p),
+        (SELECT Id FROM DesignChanges WHERE ProjectId = $p AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1));")
+                Param(k, "$p", projectId)
+                Param(k, "$t", text.Trim())
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>완료 체크 (날짜·체크한 사람 기록) 또는 해제. 완료 프로젝트는 설계변경 중 체크만 DB가 허용한다.</summary>
+    Public Sub SetTodoDone(todoId As Long, done As Boolean, editorId As Long, doneDate As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Dim sql = If(done,
+                "UPDATE Todos SET IsDone = 1, DoneAt = $d, DoneByContactId = $e, DoneByName = (SELECT Name FROM Contacts WHERE Id = $e) WHERE Id = $id;",
+                "UPDATE Todos SET IsDone = 0, DoneAt = NULL, DoneByContactId = NULL, DoneByName = NULL WHERE Id = $id;")
+            Using k = NewCmd(c, sql)
+                Param(k, "$id", todoId)
+                Param(k, "$e", editorId)
+                Param(k, "$d", doneDate)
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ' ---------------- 설계변경 · 완료 기록 · 리비전 · 전체 로그 ----------------
+
+    Public Function ListDesignChanges(projectId As Long, Optional dbPath As String = "") As List(Of DesignChangeLine)
+        Dim list As New List(Of DesignChangeLine)
+        Using c = OpenDb(dbPath)
+            Using k = NewCmd(c, "
+SELECT dc.Id, dc.ChangeNo, dc.ChangeDate, dc.Reason, ct.Name, dc.ClosedAt
+FROM DesignChanges dc LEFT JOIN Contacts ct ON ct.Id = dc.ContactId
+WHERE dc.ProjectId = $p ORDER BY dc.Id DESC;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New DesignChangeLine With {
+                            .Id = r.GetInt64(0), .ChangeNo = Txt(r, 1), .ChangeDate = Txt(r, 2),
+                            .Reason = Txt(r, 3), .Requester = Txt(r, 4), .ClosedAt = Txt(r, 5)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    Public Function ListCompletions(projectId As Long, Optional dbPath As String = "") As List(Of CompletionLine)
+        Dim list As New List(Of CompletionLine)
+        Using c = OpenDb(dbPath)
+            Using k = NewCmd(c, "
+SELECT Kind, CompletedDate, ByName, Memo, OpenTodos, TaskSummary
+FROM ProjectCompletions WHERE ProjectId = $p ORDER BY Id DESC;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New CompletionLine With {
+                            .Kind = Txt(r, 0), .CompletedDate = Txt(r, 1), .ByName = Txt(r, 2),
+                            .Memo = Txt(r, 3), .OpenTodos = Txt(r, 4), .TaskSummary = Txt(r, 5)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    Public Function ListRevisions(projectId As Long, Optional dbPath As String = "") As List(Of RevisionLine)
+        Dim list As New List(Of RevisionLine)
+        Using c = OpenDb(dbPath)
+            Using k = NewCmd(c, "
+SELECT r.RevNo, r.RevDate, r.Content, dc.ChangeNo
+FROM Revisions r LEFT JOIN DesignChanges dc ON dc.Id = r.DesignChangeId
+WHERE r.ProjectId = $p ORDER BY r.RevDate DESC, r.Id DESC;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New RevisionLine With {.RevNo = Txt(r, 0), .RevDate = Txt(r, 1), .Content = Txt(r, 2), .ChangeNo = Txt(r, 3)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ''' <summary>프로젝트의 모든 업무 로그를 날짜순(최신 먼저) 한 줄로. contactName 이 있으면 그 사람만.</summary>
+    Public Function ListProjectLogs(projectId As Long, Optional dbPath As String = "") As List(Of ProjectLogLine)
+        Dim list As New List(Of ProjectLogLine)
+        Using c = OpenDb(dbPath)
+            Using k = NewCmd(c, "
+SELECT l.LogDate, t.Title, l.Category, ct.Name, l.Content, dc.ChangeNo
+FROM TaskLogs l
+JOIN Tasks t ON t.Id = l.TaskId
+JOIN Contacts ct ON ct.Id = l.ContactId
+LEFT JOIN DesignChanges dc ON dc.Id = l.DesignChangeId
+WHERE t.ProjectId = $p
+ORDER BY l.LogDate DESC, l.Id DESC;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New ProjectLogLine With {
+                            .LogDate = Txt(r, 0), .TaskTitle = Txt(r, 1), .Category = Txt(r, 2),
+                            .ContactName = Txt(r, 3), .Content = Txt(r, 4), .ChangeNo = Txt(r, 5)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ' ---------------- 완료 프로젝트 목록 · 검색 ----------------
+
+    ''' <summary>
+    ''' 완료 DB의 프로젝트. scope: 0 전체, 1 현장명·번호, 2 업체·담당자, 3 업무·로그 내용.
+    ''' </summary>
+    Public Function ListCompleted(scope As Integer, search As String) As List(Of CompletedRow)
+        Dim q = If(search, "").Trim()
+        Dim list As New List(Of CompletedRow)
+        Using c = Database.Open(AppInfo.CompletedDb)
+            Using k = NewCmd(c, "
+SELECT p.Id, p.ProjectNo, p.Name, p.CompletedAt,
+       (SELECT co.Name FROM ProjectCompanies pc JOIN Companies co ON co.Id = pc.CompanyId
+         WHERE pc.ProjectId = p.Id AND pc.Role = '발주처' ORDER BY pc.SortOrder, pc.Id LIMIT 1),
+       (SELECT COUNT(*) FROM DesignChanges WHERE ProjectId = p.Id),
+       (SELECT COUNT(*) FROM Todos WHERE ProjectId = p.Id AND IsDone = 0)
+FROM Projects p
+WHERE $q = ''
+   OR (($s = 0 OR $s = 1) AND (p.ProjectNo LIKE $like OR p.Name LIKE $like))
+   OR (($s = 0 OR $s = 2) AND (
+          EXISTS (SELECT 1 FROM ProjectCompanies pc JOIN Companies co ON co.Id = pc.CompanyId
+                   WHERE pc.ProjectId = p.Id AND co.Name LIKE $like)
+       OR EXISTS (SELECT 1 FROM ProjectMembers pm JOIN Contacts ct ON ct.Id = pm.ContactId
+                   WHERE pm.ProjectId = p.Id AND ct.Name LIKE $like)))
+   OR (($s = 0 OR $s = 3) AND (
+          EXISTS (SELECT 1 FROM Tasks t WHERE t.ProjectId = p.Id AND (t.Title LIKE $like OR t.Description LIKE $like))
+       OR EXISTS (SELECT 1 FROM TaskLogs l JOIN Tasks t ON t.Id = l.TaskId
+                   WHERE t.ProjectId = p.Id AND (l.Content LIKE $like OR l.Category LIKE $like))))
+ORDER BY p.CompletedAt DESC, p.ProjectNo DESC;")
+                Param(k, "$q", q)
+                Param(k, "$s", scope)
+                Param(k, "$like", "%" & q & "%")
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New CompletedRow With {
+                            .Id = r.GetInt64(0), .ProjectNo = Txt(r, 1), .Name = Txt(r, 2), .CompletedAt = Txt(r, 3),
+                            .Client = Txt(r, 4), .ChangeCount = r.GetInt32(5), .OpenTodoCount = r.GetInt32(6)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
 
     ''' <summary>이 업체가 관계사이거나 이 업체 사람이 담당자인 진행 중 프로젝트.</summary>
     Public Function CompanyProjects(companyId As Long) As List(Of CompanyProjectLine)

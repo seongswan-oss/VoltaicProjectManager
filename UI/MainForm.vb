@@ -99,9 +99,7 @@ Public Class MainForm
         Dim bar As New FlowLayoutPanel With {.Dock = DockStyle.Top, .AutoSize = True, .Padding = New Padding(10, 8, 10, 8), .BackColor = Color.White, .WrapContents = False}
         bar.Controls.Add(UiKit.MakeButton("+ 새 프로젝트", AddressOf OnNewProject, primary:=True))
         bar.Controls.Add(UiKit.MakeButton("연락처 관리", AddressOf OnContacts))
-        Dim btnCompleted = UiKit.MakeButton("완료 프로젝트 (준비 중)", Nothing)
-        btnCompleted.Enabled = False
-        bar.Controls.Add(btnCompleted)
+        bar.Controls.Add(UiKit.MakeButton("완료 프로젝트", AddressOf OnCompleted))
         bar.Controls.Add(UiKit.MakeButton("백업", AddressOf OnBackup))
 
         Dim lbl As New Label With {.Text = "검색", .AutoSize = True, .Margin = New Padding(24, 8, 6, 0), .ForeColor = UiKit.Muted}
@@ -116,7 +114,7 @@ Public Class MainForm
         splitter.BackColor = UiKit.Ground
 
         ' ---- 왼쪽: 필터 + 목록 ----
-        For Each status As String In New String() {""}.Concat(Lists.ActiveStatuses)
+        For Each status As String In New String() {""}.Concat(Lists.ActiveStatuses).Concat(New String() {"__dc"})
             Dim rb As New RadioButton With {
                 .Appearance = Appearance.Button, .AutoSize = True, .Tag = status,
                 .MinimumSize = New Size(0, 28), .Margin = New Padding(0, 0, 4, 0), .FlatStyle = FlatStyle.Flat}
@@ -195,10 +193,16 @@ Public Class MainForm
         detailBody.Controls.Add(lblTitle)
         detailBody.Controls.Add(lblInfo)
         Dim headButtons As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False, .Margin = New Padding(0, 6, 0, 0)}
-        headButtons.Controls.Add(UiKit.MakeButton("기본 정보 수정", AddressOf OnEditBasics))
+        btnEditBasics = UiKit.MakeButton("기본 정보 수정", AddressOf OnEditBasics)
+        headButtons.Controls.Add(btnEditBasics)
         btnStatus = UiKit.MakeButton("상태 변경", AddressOf OnChangeStatus)
         headButtons.Controls.Add(btnStatus)
+        btnComplete = UiKit.MakeButton("완료 처리", AddressOf OnComplete)
+        btnComplete.ForeColor = Color.FromArgb(&H1D, &H6B, &H60)
+        btnComplete.Margin = New Padding(18, 0, 6, 0)
+        headButtons.Controls.Add(btnComplete)
         detailBody.Controls.Add(headButtons)
+        detailBody.Controls.Add(lblChange)
 
         Dim taskHead As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False}
         taskHead.Controls.Add(UiKit.SectionLabel("업무내용"))
@@ -207,6 +211,8 @@ Public Class MainForm
         taskHead.Controls.Add(btnAddTask)
         detailBody.Controls.Add(taskHead)
         detailBody.Controls.Add(BuildTaskArea())
+        detailBody.Controls.Add(BuildTodoHead())
+        detailBody.Controls.Add(BuildTodoArea())
         detailBody.Controls.Add(SectionWithButton("프로젝트 담당자", "+ 담당자 추가", AddressOf OnAddMember))
         detailBody.Controls.Add(UiKit.NoteLabel("로그를 쓸 때 여기 있는 사람 중에서 고릅니다. 제외해도 그 사람이 쓴 로그는 남습니다."))
         detailBody.Controls.Add(gridStaff)
@@ -248,14 +254,14 @@ Public Class MainForm
             Dim total = counts.Values.Sum()
             For Each kv As KeyValuePair(Of String, RadioButton) In filterButtons
                 Dim n = If(kv.Key = "", total, If(counts.ContainsKey(kv.Key), counts(kv.Key), 0))
-                Dim caption = If(kv.Key = "", "전체", kv.Key)
+                Dim caption = If(kv.Key = "", "전체", If(kv.Key = "__dc", "설계변경 중", kv.Key))
                 kv.Value.Text = $"{caption} {n}"
             Next
 
             Dim items = Repo.ListProjects(currentFilter, txtSearch.Text)
             gridList.Rows.Clear()
             For Each p As ProjectSummary In items
-                Dim i = gridList.Rows.Add(p.ProjectNo, p.Name, p.Client, p.DueDate, UiKit.DDay(p.DueDate), p.Status)
+                Dim i = gridList.Rows.Add(p.ProjectNo, p.Name, p.Client, p.DueDate, UiKit.DDay(p.DueDate), If(p.InChange, "설계변경 중", p.Status))
                 gridList.Rows(i).Tag = p.Id
             Next
 
@@ -312,6 +318,8 @@ Public Class MainForm
         currentStatus = p.Status
         currentTitle = $"{p.ProjectNo} {p.Name}"
         btnStatus.Text = $"상태 변경 · 기록 {p.StatusHistoryCount}건"
+        If p.OpenChangeId <> 0 Then lblNo.Text = JoinNonEmpty(" · ", p.ProjectNo, "완료 · " & p.OpenChangeNo & " 중", p.Stage, p.BuildingUse)
+        ApplyChangeMode(p)
         Dim period = JoinNonEmpty(" · ",
             If(p.Client = "", "", "발주처 " & p.Client),
             If(p.StartDate = "", "", "착수 " & p.StartDate),
@@ -356,6 +364,8 @@ Public Class MainForm
             g.ClearSelection()
             UiKit.FitHeight(g)
         Next
+
+        ShowTodos(p.Id)
 
         folderBar.Controls.Clear()
         If p.FolderPath <> "" Then
@@ -574,6 +584,137 @@ Public Class MainForm
             If f.ShowDialog(Me) = DialogResult.OK Then
                 LoadList(currentProjectId)
                 statusText.Text = "상태를 바꿨습니다."
+            End If
+        End Using
+    End Sub
+
+    ' ================= 할 일 · 완료 · 설계변경 =================
+
+    Private ReadOnly gridTodos As DataGridView = UiKit.MakeGrid(True)
+    Private ReadOnly cboTodoBy As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 170}
+    Private ReadOnly lblChange As New Label With {.AutoSize = True, .ForeColor = Color.White, .BackColor = Color.FromArgb(&H9A, &H52, &H5), .Padding = New Padding(10, 6, 10, 6), .Margin = New Padding(0, 6, 0, 0), .Visible = False}
+    Private colTodoCheck As DataGridViewCheckBoxColumn
+    Private btnComplete As Button
+    Private btnEditBasics As Button
+    Private openChangeNo As String = ""
+    Private inChange As Boolean
+
+    ''' <summary>할 일 표: [완료] 체크 · 할 일 · 완료일 · 체크한 사람 · 추가된 때.</summary>
+    Private Function BuildTodoArea() As Control
+        colTodoCheck = New DataGridViewCheckBoxColumn With {.HeaderText = "완료", .Width = 48, .AutoSizeMode = DataGridViewAutoSizeColumnMode.None}
+        gridTodos.Columns.Add(colTodoCheck)
+        UiKit.AddTextColumn(gridTodos, "할 일", 100)
+        UiKit.AddTextColumn(gridTodos, "완료일", 1, 90)
+        UiKit.AddTextColumn(gridTodos, "체크한 사람", 1, 100)
+        UiKit.AddTextColumn(gridTodos, "추가된 때", 1, 90)
+        gridTodos.Anchor = AnchorStyles.Left Or AnchorStyles.Right
+        gridTodos.ScrollBars = ScrollBars.None
+        AddHandler gridTodos.CellContentClick, AddressOf OnTodoClick
+        Return gridTodos
+    End Function
+
+    Private Function BuildTodoHead() As Control
+        Dim head As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False}
+        head.Controls.Add(UiKit.SectionLabel("할 일"))
+        Dim b = UiKit.MakeButton("+ 할 일 추가", AddressOf OnAddTodo)
+        b.Margin = New Padding(12, 8, 0, 0)
+        head.Controls.Add(b)
+        head.Controls.Add(New Label With {.Text = "체크한 사람", .AutoSize = True, .ForeColor = UiKit.Muted, .Margin = New Padding(20, 13, 6, 0)})
+        cboTodoBy.Margin = New Padding(0, 9, 0, 0)
+        head.Controls.Add(cboTodoBy)
+        Return head
+    End Function
+
+    Private Sub ShowTodos(projectId As Long)
+        Dim keepBy = TryCast(cboTodoBy.SelectedItem, ContactItem)
+        cboTodoBy.Items.Clear()
+        For Each p As ContactItem In people
+            cboTodoBy.Items.Add(p)
+            If keepBy IsNot Nothing AndAlso p.Id = keepBy.Id Then cboTodoBy.SelectedItem = p
+        Next
+        If cboTodoBy.SelectedIndex < 0 AndAlso cboTodoBy.Items.Count > 0 Then cboTodoBy.SelectedIndex = 0
+
+        gridTodos.Rows.Clear()
+        For Each t As TodoLine In Repo.ListTodos(projectId)
+            Dim i = gridTodos.Rows.Add(t.IsDone, t.Text, t.DoneAt, t.DoneByName, t.AddedInChange)
+            gridTodos.Rows(i).Tag = t
+            If t.IsDone Then gridTodos.Rows(i).DefaultCellStyle.ForeColor = UiKit.Muted
+        Next
+        gridTodos.ClearSelection()
+        UiKit.FitHeight(gridTodos)
+    End Sub
+
+    Private Sub OnTodoClick(sender As Object, e As DataGridViewCellEventArgs)
+        If e.RowIndex < 0 OrElse e.ColumnIndex <> colTodoCheck.Index Then Return
+        Dim t = TryCast(gridTodos.Rows(e.RowIndex).Tag, TodoLine)
+        If t Is Nothing Then Return
+        Dim checker = TryCast(cboTodoBy.SelectedItem, ContactItem)
+        If Not t.IsDone AndAlso checker Is Nothing Then statusText.Text = "할 일을 체크하려면 '체크한 사람'을 고르세요." : Return
+        Try
+            Repo.SetTodoDone(t.Id, Not t.IsDone, If(checker Is Nothing, 0L, checker.Id), Date.Today.ToString("yyyy-MM-dd"))
+            ShowDetail(currentProjectId)
+            statusText.Text = If(t.IsDone, $"'{t.Text}' 완료 체크를 풀었습니다.", $"'{t.Text}' 완료 ({checker.Name})")
+        Catch ex As Exception
+            AppLog.Write("SetTodoDone", ex)
+            statusText.Text = Repo.FriendlyError(ex)
+        End Try
+    End Sub
+
+    Private Sub OnAddTodo(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Using f As New TaskAddForm("할 일 추가", "할 일 *", False)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                Try
+                    Repo.AddTodo(currentProjectId, f.TaskTitle)
+                    ShowDetail(currentProjectId)
+                    statusText.Text = "할 일을 추가했습니다."
+                Catch ex As Exception
+                    AppLog.Write("AddTodo", ex)
+                    statusText.Text = Repo.FriendlyError(ex)
+                End Try
+            End If
+        End Using
+    End Sub
+
+    ''' <summary>설계변경 중이면 고치기·지우기 버튼을 숨기고 띠를 보여 준다 (DB도 막지만 미리 감춤).</summary>
+    Private Sub ApplyChangeMode(p As ProjectDetail)
+        inChange = (p.OpenChangeId <> 0)
+        openChangeNo = p.OpenChangeNo
+        lblChange.Visible = inChange
+        lblChange.Text = $"{p.OpenChangeNo} 진행 중 — 업무·로그·할 일·담당자 추가와 남은 할 일 완료 체크만 됩니다. 기존 기록은 고칠 수 없습니다."
+        btnComplete.Text = If(inChange, $"{p.OpenChangeNo} 마무리", "완료 처리")
+        btnEditBasics.Enabled = Not inChange
+        btnStatus.Enabled = Not inChange
+        colEdit.Visible = Not inChange
+        colDelete.Visible = Not inChange
+        colStaffEdit.Visible = Not inChange
+        colStaffRemove.Visible = Not inChange
+        colPartnerRemove.Visible = Not inChange
+    End Sub
+
+    Private Sub OnComplete(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Dim open = Repo.ListTodos(currentProjectId).Where(Function(t) Not t.IsDone).Select(Function(t) t.Text).ToList()
+        Dim no = currentTitle.Split(" "c)(0)
+        Dim name = lblTitle.Text
+        Dim mode = If(inChange, CompleteForm.Mode.FinishChange, CompleteForm.Mode.Complete)
+        Using f As New CompleteForm(currentProjectId, no, name, open, people, mode, openChangeNo)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                currentProjectId = 0
+                LoadList()
+                statusText.Text = $"{no}: 완료 DB로 옮겼습니다 ({f.ResultText})"
+            End If
+        End Using
+    End Sub
+
+    Private Sub OnCompleted(sender As Object, e As EventArgs)
+        Using f As New CompletedForm()
+            f.ShowDialog(Me)
+            If f.ReopenedProjectId <> 0 Then
+                txtSearch.Text = ""
+                filterButtons("").Checked = True
+                LoadList(f.ReopenedProjectId)
+                statusText.Text = "설계변경을 시작했습니다. 프로젝트가 진행 목록에 돌아왔습니다."
             End If
         End Using
     End Sub
