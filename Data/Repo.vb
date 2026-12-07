@@ -54,6 +54,45 @@ Public Module Repo
         End Using
     End Sub
 
+    ' ---------------- 역할 · 구분 목록 (직접 입력한 것 포함) ----------------
+
+    ''' <summary>기본 목록 + 두 DB에서 실제로 쓴 값 (기본 목록 순서 먼저, 나머지는 가나다순).</summary>
+    Private Function MergeUsed(baseList As String(), sql As String) As List(Of String)
+        Dim used As New SortedSet(Of String)(StringComparer.CurrentCulture)
+        For Each db As String In {AppInfo.ProjectsDb, AppInfo.CompletedDb}
+            If Not File.Exists(db) Then Continue For
+            Try
+                Using c = Database.Open(db)
+                    Using k = NewCmd(c, sql)
+                        Using r = k.ExecuteReader()
+                            While r.Read()
+                                Dim v = Txt(r, 0).Trim()
+                                If v <> "" Then used.Add(v)
+                            End While
+                        End Using
+                    End Using
+                End Using
+            Catch ex As Exception
+                AppLog.Write("MergeUsed", ex)
+            End Try
+        Next
+        Dim result = baseList.ToList()
+        For Each v As String In used
+            If Not result.Contains(v) Then result.Add(v)
+        Next
+        Return result
+    End Function
+
+    ''' <summary>관계사 역할 목록 (발주처 · 원청 · … + 직접 입력해 쓴 통신 · 조경 등).</summary>
+    Public Function PartnerRoleList() As List(Of String)
+        Return MergeUsed(Lists.PartnerRoles, "SELECT DISTINCT Role FROM ProjectCompanies;")
+    End Function
+
+    ''' <summary>업체 구분 목록 (자사 · 발주처 · … + 직접 입력해 쓴 구분).</summary>
+    Public Function CompanyKindList() As List(Of String)
+        Return MergeUsed(Lists.CompanyKinds, "SELECT DISTINCT Kind FROM Companies;")
+    End Function
+
     ' ---------------- 프로젝트 목록 ----------------
 
     ''' <summary>진행 화면 상태별 건수 (완료 제외).</summary>
@@ -739,8 +778,18 @@ VALUES ($p, $c, $r, $f, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM ProjectMem
 
     ''' <summary>관계사 추가. 담당자를 고르면 프로젝트 담당자로도 연결한다 (이미 있으면 건너뜀).</summary>
     Public Sub AddPartner(projectId As Long, role As String, companyId As Long, contactId As Long?, workField As String)
+        role = If(role, "").Trim()
+        If role = "" Then Throw New InvalidOperationException("역할을 고르거나 입력하세요.")
         Using c = Database.Open(AppInfo.ProjectsDb)
             Using tx = c.BeginTransaction()
+                Using k = NewCmd(c, "SELECT COUNT(*) FROM ProjectCompanies WHERE ProjectId = $p AND CompanyId = $c AND Role = $r;", tx)
+                    Param(k, "$p", projectId)
+                    Param(k, "$c", companyId)
+                    Param(k, "$r", role)
+                    If Convert.ToInt32(k.ExecuteScalar()) > 0 Then
+                        Throw New InvalidOperationException($"이 업체는 이미 {role}(으)로 들어가 있습니다.")
+                    End If
+                End Using
                 Using k = NewCmd(c, "
 INSERT INTO ProjectCompanies (ProjectId, CompanyId, Role, WorkField, SortOrder)
 VALUES ($p, $c, $r, $f, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM ProjectCompanies WHERE ProjectId = $p));", tx)

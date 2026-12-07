@@ -144,9 +144,7 @@ Public Class PartnerForm
         MyBase.New("관계사 추가", "추가")
         Me.projectId = projectId
 
-        cboRole.Items.AddRange(Lists.PartnerRoles)
-        Dim idx = Array.IndexOf(Lists.PartnerRoles, presetRole)
-        cboRole.SelectedIndex = If(idx >= 0, idx, 0)
+        UiKit.SetupFreeCombo(cboRole, Repo.PartnerRoleList(), If(presetRole = "", Lists.PartnerRoles(0), presetRole))
 
         Dim companyBar As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False}
         companyBar.Controls.Add(cboCompany)
@@ -155,6 +153,7 @@ Public Class PartnerForm
         companyBar.Controls.Add(btnNew)
 
         AddField("역할 *", cboRole)
+        AddField("", UiKit.NoteLabel("목록에 없으면 직접 입력 (예: 통신, 조경). 한 번 쓴 역할은 다음부터 목록에 나옵니다."))
         AddField("업체 *", companyBar)
         AddField("담당자", cboContact)
         AddField("", UiKit.NoteLabel("고른 담당자는 프로젝트 담당자로도 연결되어 로그에서 고를 수 있습니다."))
@@ -196,7 +195,7 @@ Public Class PartnerForm
     End Sub
 
     Private Sub OnNewContact(sender As Object, e As EventArgs)
-        Using f As New ContactQuickForm(CStr(cboRole.SelectedItem))
+        Using f As New ContactQuickForm(cboRole.Text.Trim())
             If f.ShowDialog(Me) = DialogResult.OK Then
                 Dim made = Repo.ListContacts().FirstOrDefault(Function(x) x.Id = f.CreatedContactId)
                 If made IsNot Nothing Then LoadLookups(made.CompanyId, made.Id)
@@ -206,10 +205,12 @@ Public Class PartnerForm
 
     Protected Overrides Function TrySave() As Boolean
         Dim co = TryCast(cboCompany.SelectedItem, CompanyItem)
+        Dim role = cboRole.Text.Trim()
+        If role = "" Then lblMessage.Text = "역할을 고르거나 입력하세요." : cboRole.Focus() : Return False
         If co Is Nothing Then lblMessage.Text = "업체를 고르세요." : Return False
         Dim ct = TryCast(cboContact.SelectedItem, ContactItem)
         Dim ctId As Long? = If(ct Is Nothing, CType(Nothing, Long?), ct.Id)
-        Repo.AddPartner(projectId, CStr(cboRole.SelectedItem), co.Id, ctId, txtField.Text)
+        Repo.AddPartner(projectId, role, co.Id, ctId, txtField.Text)
         Return True
     End Function
 End Class
@@ -232,9 +233,7 @@ Public Class CompanyEditForm
         MyBase.New(If(existing Is Nothing, "업체 추가", "업체 수정"), "저장")
         current = If(existing, New CompanyFull With {.Kind = presetKind})
 
-        cboKind.Items.AddRange(Lists.CompanyKinds)
-        Dim idx = Array.IndexOf(Lists.CompanyKinds, current.Kind)
-        cboKind.SelectedIndex = If(idx >= 0, idx, 1)
+        UiKit.SetupFreeCombo(cboKind, Repo.CompanyKindList(), If(String.IsNullOrWhiteSpace(current.Kind), Lists.CompanyKinds(1), current.Kind))
         txtName.Text = current.Name
         txtField.Text = current.Field
         txtPhone.Text = current.MainPhone
@@ -253,7 +252,8 @@ Public Class CompanyEditForm
 
     Protected Overrides Function TrySave() As Boolean
         If txtName.Text.Trim() = "" Then lblMessage.Text = "업체명을 입력하세요." : txtName.Focus() : Return False
-        current.Kind = CStr(cboKind.SelectedItem)
+        If cboKind.Text.Trim() = "" Then lblMessage.Text = "구분을 고르거나 입력하세요." : cboKind.Focus() : Return False
+        current.Kind = cboKind.Text.Trim()
         current.Name = txtName.Text.Trim()
         current.Field = txtField.Text
         current.MainPhone = txtPhone.Text

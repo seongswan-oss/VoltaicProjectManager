@@ -176,6 +176,19 @@ Public Module UiKit
         g.ClearSelection()
     End Sub
 
+    ''' <summary>목록에서 고르거나 직접 입력하는 콤보 (역할 · 구분). 값은 Text 로 읽는다.</summary>
+    Public Sub SetupFreeCombo(cbo As ComboBox, items As IEnumerable(Of String), initial As String)
+        cbo.DropDownStyle = ComboBoxStyle.DropDown
+        cbo.AutoCompleteMode = AutoCompleteMode.SuggestAppend
+        cbo.AutoCompleteSource = AutoCompleteSource.ListItems
+        cbo.MaxDropDownItems = 16
+        cbo.Items.Clear()
+        For Each v As String In items
+            cbo.Items.Add(v)
+        Next
+        cbo.Text = If(initial, "")
+    End Sub
+
     ''' <summary>폴더·파일을 탐색기로 연다. 없으면 False.</summary>
     Public Function OpenInExplorer(target As String) As Boolean
         If String.IsNullOrWhiteSpace(target) Then Return False

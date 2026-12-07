@@ -36,7 +36,7 @@ Public Class ContactsForm
         bar.Controls.Add(UiKit.MakeButton("+ 업체 추가", AddressOf OnAddCompany, primary:=True))
         bar.Controls.Add(New Label With {.Text = "구분", .AutoSize = True, .Margin = New Padding(20, 8, 6, 0), .ForeColor = UiKit.Muted})
         cboKind.Items.Add("전체")
-        cboKind.Items.AddRange(Lists.CompanyKinds)
+        cboKind.Items.AddRange(Repo.CompanyKindList().ToArray())
         cboKind.SelectedIndex = 0
         cboKind.Margin = New Padding(0, 4, 0, 0)
         bar.Controls.Add(cboKind)

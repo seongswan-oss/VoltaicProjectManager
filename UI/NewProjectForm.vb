@@ -214,7 +214,8 @@ Public Class NewProjectForm
         colMemberRole = UiKit.AddTextColumn(gridMembers, "역할", 25)
         colMemberField = UiKit.AddTextColumn(gridMembers, "작업분야", 25)
 
-        colPartnerRole.Items.AddRange(Lists.PartnerRoles)
+        colPartnerRole.Items.AddRange(Repo.PartnerRoleList().ToArray())
+        colPartnerRole.Items.Add(CustomRoleItem)
         For Each col As DataGridViewComboBoxColumn In {colPartnerRole, colPartnerCompany, colPartnerContact}
             col.DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton
             col.SortMode = DataGridViewColumnSortMode.NotSortable
@@ -306,9 +307,16 @@ Public Class NewProjectForm
         Next
     End Sub
 
+    Private Const CustomRoleItem As String = "직접 입력…"
+
     Private Sub OnPartnerCellChanged(sender As Object, e As DataGridViewCellEventArgs)
         If e.RowIndex < 0 Then Return
         Dim row = gridPartners.Rows(e.RowIndex)
+        If e.ColumnIndex = colPartnerRole.Index AndAlso CellText(row, colPartnerRole) = CustomRoleItem Then
+            ' 콤보 편집이 끝난 뒤에 입력 창을 띄운다
+            BeginInvoke(New MethodInvoker(Sub() AskCustomRole(row)))
+            Return
+        End If
         If e.ColumnIndex = colPartnerCompany.Index Then
             FilterPartnerContacts(row)
             ' 업체를 고르면 분야 칸이 비어 있을 때 업체 분야를 채운다
@@ -319,6 +327,21 @@ Public Class NewProjectForm
                 If co IsNot Nothing Then fieldCell.Value = co.Field
             End If
         End If
+    End Sub
+
+    ''' <summary>목록에 없는 역할 (예: 통신, 조경) 직접 입력. 취소하면 역할 칸을 비운다.</summary>
+    Private Sub AskCustomRole(row As DataGridViewRow)
+        If row.DataGridView Is Nothing Then Return
+        Dim typed = InputBox("역할 이름을 입력하세요 (예: 통신, 조경)", "역할 직접 입력").Trim()
+        Dim cell = row.Cells(colPartnerRole.Index)
+        If typed = "" OrElse typed = CustomRoleItem Then
+            cell.Value = Nothing
+            Return
+        End If
+        If Not colPartnerRole.Items.Contains(typed) Then
+            colPartnerRole.Items.Insert(colPartnerRole.Items.Count - 1, typed)
+        End If
+        cell.Value = typed
     End Sub
 
     ''' <summary>관계사 줄의 담당자 콤보에는 그 업체의 담당자만 보이게 한다.</summary>
@@ -440,7 +463,10 @@ Public Class NewProjectForm
             Dim coId = CellId(row, colPartnerCompany)
             If Not coId.HasValue Then Continue For
             Dim role = CellText(row, colPartnerRole)
-            If role = "" Then ShowError($"관계사 {row.Index + 1}번째 줄의 역할을 고르세요.") : Return
+            If role = "" OrElse role = CustomRoleItem Then ShowError($"관계사 {row.Index + 1}번째 줄의 역할을 고르세요.") : Return
+            If d.Partners.Any(Function(x) x.CompanyId = coId.Value AndAlso x.Role = role) Then
+                ShowError($"관계사 {row.Index + 1}번째 줄: 같은 업체가 이미 {role}(으)로 들어가 있습니다. [빼기]로 한 줄을 빼세요.") : Return
+            End If
             d.Partners.Add(New NewPartner With {
                 .Role = role, .CompanyId = coId.Value,
                 .ContactId = CellId(row, colPartnerContact), .WorkField = CellText(row, colPartnerField)})

@@ -35,7 +35,6 @@ Public Class ContactQuickForm
         Padding = New Padding(16)
 
         allCompanies = Repo.ListCompanies()
-        cboKind.Items.AddRange(Lists.CompanyKinds)
 
         Dim grid As New TableLayoutPanel With {.AutoSize = True, .ColumnCount = 2}
         grid.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
@@ -68,11 +67,10 @@ Public Class ContactQuickForm
         outer.Controls.Add(buttons)
         Controls.Add(outer)
 
-        AddHandler cboKind.SelectedIndexChanged, AddressOf OnKindChanged
+        AddHandler cboKind.TextChanged, AddressOf OnKindChanged
         AddHandler cboCompany.SelectedIndexChanged, AddressOf OnCompanyPicked
 
-        Dim idx = Array.IndexOf(Lists.CompanyKinds, presetKind)
-        cboKind.SelectedIndex = If(idx >= 0, idx, 0)
+        UiKit.SetupFreeCombo(cboKind, Repo.CompanyKindList(), If(String.IsNullOrWhiteSpace(presetKind), Lists.CompanyKinds(0), presetKind))
     End Sub
 
     Private Shared Function FieldLabel(caption As String) As Label
@@ -90,7 +88,7 @@ Public Class ContactQuickForm
 
     ''' <summary>구분을 바꾸면 그 구분의 업체만 목록에. 자사면 전화 칸을 끈다.</summary>
     Private Sub OnKindChanged(sender As Object, e As EventArgs)
-        Dim kind = CStr(cboKind.SelectedItem)
+        Dim kind = cboKind.Text.Trim()
         cboCompany.Items.Clear()
         For Each co As CompanyItem In allCompanies
             If co.Kind = kind Then cboCompany.Items.Add(co)
@@ -120,7 +118,8 @@ Public Class ContactQuickForm
     End Function
 
     Private Sub OnSave(sender As Object, e As EventArgs)
-        Dim kind = CStr(cboKind.SelectedItem)
+        Dim kind = cboKind.Text.Trim()
+        If kind = "" Then lblMessage.Text = "구분을 고르거나 입력하세요." : cboKind.Focus() : Return
         Dim companyName = cboCompany.Text.Trim()
         If companyName = "" Then
             lblMessage.Text = "업체명을 입력하세요." : cboCompany.Focus() : Return
