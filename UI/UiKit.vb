@@ -1,0 +1,110 @@
+﻿Imports System.Drawing
+Imports System.Windows.Forms
+
+''' <summary>여러 창에서 같이 쓰는 모양과 도우미.</summary>
+Public Module UiKit
+
+    Public ReadOnly Ink As Color = Color.FromArgb(&H1B, &H24, &H30)
+    Public ReadOnly Muted As Color = Color.FromArgb(&H5B, &H66, &H75)
+    Public ReadOnly Accent As Color = Color.FromArgb(&H1F, &H5F, &HAE)
+    Public ReadOnly LineColor As Color = Color.FromArgb(&HD9, &HDE, &HE4)
+    Public ReadOnly Ground As Color = Color.FromArgb(&HF4, &HF6, &HF8)
+    Public ReadOnly ErrorRed As Color = Color.FromArgb(&HB0, &H2A, &H2A)
+
+    Public Function BaseFont() As Font
+        Return New Font("맑은 고딕", 9.5F)
+    End Function
+
+    Public Function MakeButton(caption As String, handler As EventHandler, Optional primary As Boolean = False) As Button
+        Dim b As New Button With {
+            .Text = caption,
+            .AutoSize = True,
+            .MinimumSize = New Size(0, 32),
+            .Padding = New Padding(8, 0, 8, 0),
+            .Margin = New Padding(0, 0, 6, 0)
+        }
+        If primary Then
+            b.BackColor = Accent
+            b.ForeColor = Color.White
+            b.FlatStyle = FlatStyle.Flat
+            b.FlatAppearance.BorderSize = 0
+        End If
+        If handler IsNot Nothing Then AddHandler b.Click, handler
+        Return b
+    End Function
+
+    Public Function SectionLabel(caption As String) As Label
+        Return New Label With {
+            .Text = caption,
+            .AutoSize = True,
+            .Font = New Font("맑은 고딕", 10.5F, FontStyle.Bold),
+            .ForeColor = Ink,
+            .Margin = New Padding(0, 12, 0, 4)
+        }
+    End Function
+
+    Public Function NoteLabel(caption As String) As Label
+        Return New Label With {.Text = caption, .AutoSize = True, .ForeColor = Muted, .Margin = New Padding(0, 0, 0, 4)}
+    End Function
+
+    ''' <summary>표 기본 모양. readOnlyGrid = True 면 보기 전용.</summary>
+    Public Function MakeGrid(readOnlyGrid As Boolean) As DataGridView
+        Dim g As New DataGridView With {
+            .BackgroundColor = Color.White,
+            .BorderStyle = BorderStyle.FixedSingle,
+            .RowHeadersVisible = False,
+            .AllowUserToResizeRows = False,
+            .AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            .ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
+            .EnableHeadersVisualStyles = False,
+            .ReadOnly = readOnlyGrid,
+            .AllowUserToAddRows = Not readOnlyGrid,
+            .AllowUserToDeleteRows = Not readOnlyGrid,
+            .MultiSelect = False,
+            .SelectionMode = If(readOnlyGrid, DataGridViewSelectionMode.FullRowSelect, DataGridViewSelectionMode.CellSelect),
+            .EditMode = DataGridViewEditMode.EditOnEnter
+        }
+        g.ColumnHeadersDefaultCellStyle.BackColor = Ground
+        g.ColumnHeadersDefaultCellStyle.ForeColor = Muted
+        g.DefaultCellStyle.SelectionBackColor = Color.FromArgb(&HE6, &HEE, &HF9)
+        g.DefaultCellStyle.SelectionForeColor = Ink
+        g.GridColor = LineColor
+        g.RowTemplate.Height = 26
+        Return g
+    End Function
+
+    Public Function AddTextColumn(g As DataGridView, header As String, fillWeight As Single,
+                                  Optional fixedWidth As Integer = 0) As DataGridViewTextBoxColumn
+        Dim col As New DataGridViewTextBoxColumn With {.HeaderText = header, .FillWeight = Math.Max(1.0F, fillWeight), .SortMode = DataGridViewColumnSortMode.NotSortable}
+        If fixedWidth > 0 Then
+            col.AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+            col.Width = fixedWidth
+        End If
+        g.Columns.Add(col)
+        Return col
+    End Function
+
+    ''' <summary>보기 전용 표의 높이를 줄 수에 맞춘다 (빈 표는 한 줄 높이).</summary>
+    Public Sub FitHeight(g As DataGridView)
+        Dim rows = Math.Max(1, g.Rows.Count)
+        g.Height = g.ColumnHeadersHeight + rows * g.RowTemplate.Height + 3
+    End Sub
+
+    ''' <summary>D-day 표시: 마감 전 D-18, 당일 D-day, 지나면 D+3.</summary>
+    Public Function DDay(dueDate As String) As String
+        Dim due As Date
+        If Not Date.TryParse(dueDate, due) Then Return ""
+        Dim days = (due.Date - Date.Today).Days
+        If days = 0 Then Return "D-day"
+        Return If(days > 0, $"D-{days}", $"D+{-days}")
+    End Function
+
+    ''' <summary>폴더·파일을 탐색기로 연다. 없으면 False.</summary>
+    Public Function OpenInExplorer(target As String) As Boolean
+        If String.IsNullOrWhiteSpace(target) Then Return False
+        If Not (IO.Directory.Exists(target) OrElse IO.File.Exists(target)) Then Return False
+        Process.Start(New ProcessStartInfo With {.FileName = target, .UseShellExecute = True})
+        Return True
+    End Function
+
+End Module

@@ -24,8 +24,8 @@ Public Module AppInfo
 
     ''' <summary>하위 폴더가 없으면 만들고, 실행 폴더에 쓸 수 있는지 확인한다.</summary>
     Public Sub EnsureFolders()
-        For Each dir In {DataDir, BackupManualDir, BackupDailyDir, BackupAutoDir, ExportDir, LogsDir}
-            Directory.CreateDirectory(dir)
+        For Each folder As String In {DataDir, BackupManualDir, BackupDailyDir, BackupAutoDir, ExportDir, LogsDir}
+            Directory.CreateDirectory(folder)
         Next
 
         ' Program Files 아래처럼 쓰기 권한이 없는 곳이면 여기서 바로 알린다.
