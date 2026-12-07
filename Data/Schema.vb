@@ -7,12 +7,13 @@
 Public Module Schema
 
     ''' <summary>이 프로그램이 아는 최신 구조 버전.</summary>
-    Public Const LatestVersion As Integer = 1
+    Public Const LatestVersion As Integer = 2
 
     ''' <summary>version - 1 에서 version 으로 올리는 SQL.</summary>
     Public Function StepSql(version As Integer) As String
         Select Case version
             Case 1 : Return V1()
+            Case 2 : Return V2()
             Case Else
                 Throw New ArgumentOutOfRangeException(NameOf(version), $"알 수 없는 DB 구조 버전: {version}")
         End Select
@@ -165,6 +166,96 @@ CREATE INDEX IX_ProjectFolders_Project  ON ProjectFolders(ProjectId);
 
         sb.AppendLine(LockRules())
         Return sb.ToString()
+    End Function
+
+    ' ------------------------------------------------------------------
+    ' 버전 2: 업무 로그 변경 이력 (등록·수정·삭제를 DB 트리거가 자동 기록)
+    '  - 처리한 사람·사유·PC 사용자는 같은 트랜잭션 안에서 AppState 에 적어 두면 트리거가 읽는다
+    '  - 이력은 고치거나 지울 수 없다 (완료 DB 이동 때만 예외)
+    '  - 업그레이드할 때 기존 로그마다 '등록' 이력을 한 줄씩 만든다
+    ' ------------------------------------------------------------------
+    Private Function V2() As String
+        Const Editor As String = "(SELECT CAST(Value AS INTEGER) FROM AppState WHERE Key = 'EditorContactId')"
+        Const Pc As String = "(SELECT Value FROM AppState WHERE Key = 'PcUser')"
+        Const Reason As String = "(SELECT Value FROM AppState WHERE Key = 'EditReason')"
+        Return $"
+CREATE TABLE TaskLogHistory (
+    Id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    TaskLogId      INTEGER NOT NULL,
+    TaskId         INTEGER NOT NULL,
+    Action         TEXT NOT NULL CHECK (Action IN ('등록', '수정', '삭제')),
+    ChangedAt      TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    ByContactId    INTEGER,
+    ByName         TEXT,
+    PcUser         TEXT,
+    Reason         TEXT,
+    OldLogDate     TEXT,
+    OldCategory    TEXT,
+    OldContactId   INTEGER,
+    OldContactName TEXT,
+    OldContent     TEXT,
+    NewLogDate     TEXT,
+    NewCategory    TEXT,
+    NewContactId   INTEGER,
+    NewContactName TEXT,
+    NewContent     TEXT
+);
+
+CREATE INDEX IX_TaskLogHistory_Task ON TaskLogHistory(TaskId, ChangedAt);
+CREATE INDEX IX_TaskLogHistory_Log  ON TaskLogHistory(TaskLogId);
+
+INSERT INTO TaskLogHistory (TaskLogId, TaskId, Action, ChangedAt, ByContactId, ByName, Reason,
+                            NewLogDate, NewCategory, NewContactId, NewContactName, NewContent)
+SELECT l.Id, l.TaskId, '등록', l.CreatedAt, l.ContactId, ct.Name, '구조 v2 업그레이드 때 기존 로그로 기록',
+       l.LogDate, l.Category, l.ContactId, ct.Name, l.Content
+FROM TaskLogs l LEFT JOIN Contacts ct ON ct.Id = l.ContactId;
+
+CREATE TRIGGER TR_TaskLogs_History_Insert AFTER INSERT ON TaskLogs
+WHEN {NoMove}
+BEGIN
+    INSERT INTO TaskLogHistory (TaskLogId, TaskId, Action, ByContactId, ByName, PcUser, Reason,
+                                NewLogDate, NewCategory, NewContactId, NewContactName, NewContent)
+    VALUES (NEW.Id, NEW.TaskId, '등록',
+            COALESCE({Editor}, NEW.ContactId),
+            (SELECT Name FROM Contacts WHERE Id = COALESCE({Editor}, NEW.ContactId)),
+            {Pc}, {Reason},
+            NEW.LogDate, NEW.Category, NEW.ContactId,
+            (SELECT Name FROM Contacts WHERE Id = NEW.ContactId), NEW.Content);
+END;
+
+CREATE TRIGGER TR_TaskLogs_History_Update AFTER UPDATE ON TaskLogs
+WHEN {NoMove}
+     AND (OLD.LogDate IS NOT NEW.LogDate OR OLD.Category IS NOT NEW.Category
+          OR OLD.ContactId IS NOT NEW.ContactId OR OLD.Content IS NOT NEW.Content)
+BEGIN
+    INSERT INTO TaskLogHistory (TaskLogId, TaskId, Action, ByContactId, ByName, PcUser, Reason,
+                                OldLogDate, OldCategory, OldContactId, OldContactName, OldContent,
+                                NewLogDate, NewCategory, NewContactId, NewContactName, NewContent)
+    VALUES (NEW.Id, NEW.TaskId, '수정',
+            {Editor}, (SELECT Name FROM Contacts WHERE Id = {Editor}),
+            {Pc}, {Reason},
+            OLD.LogDate, OLD.Category, OLD.ContactId, (SELECT Name FROM Contacts WHERE Id = OLD.ContactId), OLD.Content,
+            NEW.LogDate, NEW.Category, NEW.ContactId, (SELECT Name FROM Contacts WHERE Id = NEW.ContactId), NEW.Content);
+END;
+
+CREATE TRIGGER TR_TaskLogs_History_Delete AFTER DELETE ON TaskLogs
+WHEN {NoMove}
+BEGIN
+    INSERT INTO TaskLogHistory (TaskLogId, TaskId, Action, ByContactId, ByName, PcUser, Reason,
+                                OldLogDate, OldCategory, OldContactId, OldContactName, OldContent)
+    VALUES (OLD.Id, OLD.TaskId, '삭제',
+            {Editor}, (SELECT Name FROM Contacts WHERE Id = {Editor}),
+            {Pc}, {Reason},
+            OLD.LogDate, OLD.Category, OLD.ContactId, (SELECT Name FROM Contacts WHERE Id = OLD.ContactId), OLD.Content);
+END;
+
+CREATE TRIGGER TR_TaskLogHistory_NoUpdate BEFORE UPDATE ON TaskLogHistory
+BEGIN SELECT RAISE(ABORT, '변경 이력은 고칠 수 없습니다.'); END;
+
+CREATE TRIGGER TR_TaskLogHistory_NoDelete BEFORE DELETE ON TaskLogHistory
+WHEN {NoMove}
+BEGIN SELECT RAISE(ABORT, '변경 이력은 지울 수 없습니다.'); END;
+"
     End Function
 
     ' ------------------------------------------------------------------

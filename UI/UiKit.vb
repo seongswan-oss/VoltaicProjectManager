@@ -99,6 +99,50 @@ Public Module UiKit
         Return If(days > 0, $"D-{days}", $"D+{-days}")
     End Function
 
+    Public Function FieldLabel(caption As String) As Label
+        Return New Label With {.Text = caption, .AutoSize = True, .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 6, 10, 0)}
+    End Function
+
+    ''' <summary>"yyyy-MM-dd" 글자를 날짜 선택 칸에 넣는다. 비어 있으면 체크를 끈다.</summary>
+    Public Sub SetPicker(dtp As DateTimePicker, value As String)
+        Dim d As Date
+        If Date.TryParse(value, d) Then
+            dtp.Value = d
+            dtp.Checked = True
+        Else
+            dtp.Value = Date.Today
+            dtp.Checked = False
+        End If
+    End Sub
+
+    Public Function PickerText(dtp As DateTimePicker) As String
+        Return If(dtp.Checked, dtp.Value.ToString("yyyy-MM-dd"), "")
+    End Function
+
+    ''' <summary>변경 이력 표 (보기 전용, "바뀐 내용"은 여러 줄).</summary>
+    Public Function MakeHistoryGrid() As DataGridView
+        Dim g = MakeGrid(True)
+        AddTextColumn(g, "일시", 1, 132)
+        AddTextColumn(g, "처리", 1, 52)
+        AddTextColumn(g, "처리한 사람", 1, 100)
+        AddTextColumn(g, "PC 사용자", 1, 84)
+        AddTextColumn(g, "사유", 1, 110)
+        Dim changes = AddTextColumn(g, "바뀐 내용", 100)
+        changes.DefaultCellStyle.WrapMode = DataGridViewTriState.True
+        g.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells
+        Return g
+    End Function
+
+    Public Sub FillHistory(g As DataGridView, lines As List(Of HistoryLine))
+        g.Rows.Clear()
+        For Each h As HistoryLine In lines
+            Dim i = g.Rows.Add(h.ChangedAt, h.Action, h.ByName, h.PcUser, h.Reason, h.Changes)
+            Dim actionColor = If(h.Action = "삭제", ErrorRed, If(h.Action = "수정", Color.FromArgb(&H9A, &H52, &H5), Muted))
+            g.Rows(i).Cells(1).Style.ForeColor = actionColor
+        Next
+        g.ClearSelection()
+    End Sub
+
     ''' <summary>폴더·파일을 탐색기로 연다. 없으면 False.</summary>
     Public Function OpenInExplorer(target As String) As Boolean
         If String.IsNullOrWhiteSpace(target) Then Return False

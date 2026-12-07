@@ -37,6 +37,16 @@ Public Module SelfTest
                 Check(sb, failed, "프로젝트 삭제 → 거부",
                       Not Attempt(c, "DELETE FROM Projects WHERE Id = 1;"))
 
+                ' --- 변경 이력 (구조 v2) ---
+                Check(sb, failed, "로그 등록 → 이력 '등록' 자동 기록",
+                      Convert.ToInt32(Database.Scalar(c, "SELECT COUNT(*) FROM TaskLogHistory WHERE TaskLogId = 1 AND Action = '등록';")) = 1)
+                Check(sb, failed, "로그 수정 → 이력 '수정' 자동 기록 (이전 내용 보존)",
+                      Convert.ToInt32(Database.Scalar(c, "SELECT COUNT(*) FROM TaskLogHistory WHERE TaskLogId = 1 AND Action = '수정' AND OldContent = '업무 등록';")) = 1)
+                Check(sb, failed, "변경 이력 고치기 → 거부",
+                      Not Attempt(c, "UPDATE TaskLogHistory SET Reason = 'x';"))
+                Check(sb, failed, "변경 이력 지우기 → 거부",
+                      Not Attempt(c, "DELETE FROM TaskLogHistory;"))
+
                 ' --- 완료 처리 ---
                 Database.Exec(c, "UPDATE Projects SET Status = '완료', CompletedAt = '2026-11-10' WHERE Id = 1;")
                 Check(sb, failed, "완료 후 로그 추가 → 거부",

@@ -23,7 +23,22 @@ Public Class MainForm
     Private ReadOnly lblNo As New Label With {.AutoSize = True, .ForeColor = UiKit.Muted}
     Private ReadOnly lblTitle As New Label With {.AutoSize = True, .Font = New Font("맑은 고딕", 15.0F, FontStyle.Bold), .ForeColor = UiKit.Ink, .Margin = New Padding(0, 2, 0, 2)}
     Private ReadOnly lblInfo As New Label With {.AutoSize = True, .ForeColor = UiKit.Muted}
+    ' 업무·로그 영역
     Private ReadOnly gridTasks As DataGridView = UiKit.MakeGrid(True)
+    Private ReadOnly gridLogs As DataGridView = UiKit.MakeGrid(True)
+    Private ReadOnly lblTaskHead As New Label With {.AutoSize = True, .Font = New Font("맑은 고딕", 10.5F, FontStyle.Bold), .ForeColor = UiKit.Ink}
+    Private ReadOnly lblTaskDesc As New Label With {.AutoSize = True, .ForeColor = UiKit.Muted, .Margin = New Padding(0, 0, 0, 6)}
+    Private ReadOnly dtpLog As New DateTimePicker With {.Format = DateTimePickerFormat.Short, .Width = 120}
+    Private ReadOnly cboCategory As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDown, .Width = 100}
+    Private ReadOnly cboPerson As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 170}
+    Private ReadOnly txtContent As New TextBox With {.Width = 300}
+    Private ReadOnly lnkHistory As New LinkLabel With {.AutoSize = True, .Margin = New Padding(0, 4, 0, 4)}
+    Private ReadOnly lblLogMessage As New Label With {.AutoSize = True, .ForeColor = UiKit.ErrorRed}
+    Private colEdit As DataGridViewButtonColumn
+    Private colDelete As DataGridViewButtonColumn
+    Private currentProjectId As Long
+    Private currentTaskId As Long
+    Private people As New List(Of ContactItem)
     Private ReadOnly gridStaff As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly gridPartners As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly folderBar As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = True}
@@ -126,10 +141,27 @@ Public Class MainForm
         splitter.Panel1.Controls.Add(filterBar)
 
         ' ---- 오른쪽: 상세 ----
-        UiKit.AddTextColumn(gridTasks, "업무명", 45)
-        UiKit.AddTextColumn(gridTasks, "설명", 55)
-        UiKit.AddTextColumn(gridTasks, "로그", 0, 56)
-        UiKit.AddTextColumn(gridTasks, "최근 로그", 0, 96)
+        UiKit.AddTextColumn(gridTasks, "업무명", 100)
+        UiKit.AddTextColumn(gridTasks, "로그", 0, 44)
+        UiKit.AddTextColumn(gridTasks, "최근", 0, 86)
+        gridTasks.Dock = DockStyle.Fill
+        AddHandler gridTasks.SelectionChanged, AddressOf OnTaskSelection
+
+        UiKit.AddTextColumn(gridLogs, "날짜", 0, 86)
+        UiKit.AddTextColumn(gridLogs, "구분", 0, 70)
+        UiKit.AddTextColumn(gridLogs, "담당자", 0, 86)
+        Dim colText = UiKit.AddTextColumn(gridLogs, "내용", 100)
+        colText.DefaultCellStyle.WrapMode = DataGridViewTriState.True
+        UiKit.AddTextColumn(gridLogs, "이력", 0, 76)
+        colEdit = New DataGridViewButtonColumn With {.HeaderText = "", .Text = "수정", .UseColumnTextForButtonValue = True, .Width = 52, .AutoSizeMode = DataGridViewAutoSizeColumnMode.None}
+        colDelete = New DataGridViewButtonColumn With {.HeaderText = "", .Text = "삭제", .UseColumnTextForButtonValue = True, .Width = 52, .AutoSizeMode = DataGridViewAutoSizeColumnMode.None}
+        gridLogs.Columns.Add(colEdit)
+        gridLogs.Columns.Add(colDelete)
+        gridLogs.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells
+        gridLogs.Dock = DockStyle.Fill
+        AddHandler gridLogs.CellContentClick, AddressOf OnLogCellClick
+        AddHandler gridLogs.CellDoubleClick, AddressOf OnLogDoubleClick
+        AddHandler lnkHistory.LinkClicked, AddressOf OnHistoryLink
 
         UiKit.AddTextColumn(gridStaff, "이름", 30)
         UiKit.AddTextColumn(gridStaff, "직책", 20)
@@ -143,7 +175,7 @@ Public Class MainForm
         UiKit.AddTextColumn(gridPartners, "사무실", 15)
         UiKit.AddTextColumn(gridPartners, "핸드폰", 15)
 
-        For Each g As DataGridView In {gridTasks, gridStaff, gridPartners}
+        For Each g As DataGridView In {gridStaff, gridPartners}
             g.Anchor = AnchorStyles.Left Or AnchorStyles.Right
             g.ScrollBars = ScrollBars.None
             g.TabStop = False
@@ -153,9 +185,17 @@ Public Class MainForm
         detailBody.Controls.Add(lblNo)
         detailBody.Controls.Add(lblTitle)
         detailBody.Controls.Add(lblInfo)
-        detailBody.Controls.Add(UiKit.SectionLabel("업무내용"))
-        detailBody.Controls.Add(gridTasks)
-        detailBody.Controls.Add(UiKit.NoteLabel("업무별 날짜 로그 기록은 다음 단계(2-2)에서 추가됩니다."))
+        Dim headButtons As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False, .Margin = New Padding(0, 6, 0, 0)}
+        headButtons.Controls.Add(UiKit.MakeButton("기본 정보 수정", AddressOf OnEditBasics))
+        detailBody.Controls.Add(headButtons)
+
+        Dim taskHead As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = False}
+        taskHead.Controls.Add(UiKit.SectionLabel("업무내용"))
+        Dim btnAddTask = UiKit.MakeButton("+ 업무 추가", AddressOf OnAddTask)
+        btnAddTask.Margin = New Padding(12, 8, 0, 0)
+        taskHead.Controls.Add(btnAddTask)
+        detailBody.Controls.Add(taskHead)
+        detailBody.Controls.Add(BuildTaskArea())
         detailBody.Controls.Add(UiKit.SectionLabel("프로젝트 담당자 (자사)"))
         detailBody.Controls.Add(gridStaff)
         detailBody.Controls.Add(UiKit.SectionLabel("발주처 · 원청 · 협력사 · 시공 · 감리"))
@@ -264,10 +304,26 @@ Public Class MainForm
             If(p.TodoTotal = 0, "", $"할 일 {p.TodoDone}/{p.TodoTotal}"))
         lblInfo.Text = If(period = "", " ", period)
 
+        ' 업무 목록: 같은 프로젝트를 다시 그릴 때는 고르던 업무를 유지
+        Dim keepTask = If(p.Id = currentProjectId, currentTaskId, 0L)
+        currentProjectId = p.Id
+        LoadPeople(p.Id)
+        loading = True
         gridTasks.Rows.Clear()
+        Dim pick As DataGridViewRow = Nothing
         For Each t As TaskLine In p.Tasks
-            gridTasks.Rows.Add(t.Title, t.Description, t.LogCount, t.LastLogDate)
+            Dim i = gridTasks.Rows.Add(t.Title, t.LogCount, t.LastLogDate)
+            gridTasks.Rows(i).Tag = t
+            If t.Id = keepTask Then pick = gridTasks.Rows(i)
         Next
+        If pick Is Nothing AndAlso gridTasks.Rows.Count > 0 Then pick = gridTasks.Rows(0)
+        gridTasks.ClearSelection()
+        If pick IsNot Nothing Then
+            pick.Selected = True
+            gridTasks.CurrentCell = pick.Cells(0)
+        End If
+        loading = False
+        ShowTask(TryCast(pick?.Tag, TaskLine))
 
         gridStaff.Rows.Clear()
         For Each m As MemberLine In p.Members
@@ -279,7 +335,7 @@ Public Class MainForm
             gridPartners.Rows.Add(pl.Role, pl.CompanyName, pl.Field, pl.Contacts, pl.Office, pl.Mobile)
         Next
 
-        For Each g As DataGridView In {gridTasks, gridStaff, gridPartners}
+        For Each g As DataGridView In {gridStaff, gridPartners}
             g.ClearSelection()
             UiKit.FitHeight(g)
         Next
@@ -307,6 +363,193 @@ Public Class MainForm
     Private Shared Function JoinNonEmpty(sep As String, ParamArray parts As String()) As String
         Return String.Join(sep, parts.Where(Function(x) Not String.IsNullOrWhiteSpace(x)))
     End Function
+
+    ' ================= 업무·로그 =================
+
+    ''' <summary>왼쪽 업무 목록 + 오른쪽 (업무 제목, 로그 입력줄, 이력 링크, 로그 표).</summary>
+    Private Function BuildTaskArea() As Control
+        Dim area As New TableLayoutPanel With {.ColumnCount = 2, .Height = 420, .Anchor = AnchorStyles.Left Or AnchorStyles.Right}
+        area.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 30))
+        area.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 70))
+        area.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
+
+        Dim rightPane As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .Padding = New Padding(10, 0, 0, 0)}
+        rightPane.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
+        For i = 0 To 4
+            rightPane.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        Next
+        rightPane.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
+
+        Dim inputBar As New FlowLayoutPanel With {.AutoSize = True, .Dock = DockStyle.Fill, .WrapContents = True, .BackColor = UiKit.Ground, .Padding = New Padding(6)}
+        For Each ctl As Control In {
+                LogLabel("날짜"), CType(dtpLog, Control),
+                LogLabel("구분"), cboCategory,
+                LogLabel("담당자"), cboPerson,
+                LogLabel("내용"), txtContent,
+                UiKit.MakeButton("기록", AddressOf OnAddLog, primary:=True)}
+            ctl.Margin = New Padding(0, 2, 6, 2)
+            inputBar.Controls.Add(ctl)
+        Next
+        AddHandler txtContent.KeyDown,
+            Sub(s As Object, ev As KeyEventArgs)
+                If ev.KeyCode = Keys.Enter Then
+                    ev.SuppressKeyPress = True
+                    OnAddLog(s, EventArgs.Empty)
+                End If
+            End Sub
+
+        rightPane.Controls.Add(lblTaskHead, 0, 0)
+        rightPane.Controls.Add(lblTaskDesc, 0, 1)
+        rightPane.Controls.Add(inputBar, 0, 2)
+        rightPane.Controls.Add(lblLogMessage, 0, 3)
+        rightPane.Controls.Add(lnkHistory, 0, 4)
+        rightPane.Controls.Add(gridLogs, 0, 5)
+
+        area.Controls.Add(gridTasks, 0, 0)
+        area.Controls.Add(rightPane, 1, 0)
+        Return area
+    End Function
+
+    Private Shared Function LogLabel(caption As String) As Label
+        Return New Label With {.Text = caption, .AutoSize = True, .ForeColor = UiKit.Muted, .Padding = New Padding(0, 6, 0, 0)}
+    End Function
+
+    ''' <summary>로그 담당자 콤보: 이 프로젝트 담당자. 구분 콤보: 지금까지 쓴 구분.</summary>
+    Private Sub LoadPeople(projectId As Long)
+        Dim keepPerson = TryCast(cboPerson.SelectedItem, ContactItem)
+        people = Repo.ListProjectPeople(projectId)
+        cboPerson.Items.Clear()
+        For Each p As ContactItem In people
+            cboPerson.Items.Add(p)
+        Next
+        If keepPerson IsNot Nothing Then
+            Dim same = people.FirstOrDefault(Function(x) x.Id = keepPerson.Id)
+            If same IsNot Nothing Then cboPerson.SelectedItem = same
+        End If
+        If cboPerson.SelectedIndex < 0 AndAlso cboPerson.Items.Count > 0 Then cboPerson.SelectedIndex = 0
+
+        Dim typed = cboCategory.Text
+        cboCategory.Items.Clear()
+        cboCategory.Items.AddRange(Repo.UsedCategories().Cast(Of Object)().ToArray())
+        cboCategory.Text = typed
+    End Sub
+
+    Private Sub OnTaskSelection(sender As Object, e As EventArgs)
+        If loading Then Return
+        If gridTasks.CurrentRow Is Nothing Then Return
+        ShowTask(TryCast(gridTasks.CurrentRow.Tag, TaskLine))
+    End Sub
+
+    Private Function CurrentTask() As TaskLine
+        If gridTasks.CurrentRow Is Nothing Then Return Nothing
+        Return TryCast(gridTasks.CurrentRow.Tag, TaskLine)
+    End Function
+
+    Private Sub ShowTask(t As TaskLine)
+        lblLogMessage.Text = ""
+        gridLogs.Rows.Clear()
+        If t Is Nothing Then
+            currentTaskId = 0
+            lblTaskHead.Text = ""
+            lblTaskDesc.Text = ""
+            lnkHistory.Text = ""
+            Return
+        End If
+        currentTaskId = t.Id
+        lblTaskHead.Text = t.Title
+        lblTaskDesc.Text = If(t.Description = "", " ", t.Description)
+        Try
+            For Each l As LogLine In Repo.ListTaskLogs(t.Id)
+                Dim mark = If(l.EditCount > 0, $"수정 {l.EditCount}회", "")
+                Dim i = gridLogs.Rows.Add(l.LogDate, l.Category, l.ContactName, l.Content, mark)
+                gridLogs.Rows(i).Tag = l
+            Next
+            Dim deleted = Repo.DeletedLogCount(t.Id)
+            lnkHistory.Text = If(deleted > 0, $"삭제된 로그 {deleted}건 · 변경 이력 보기", "변경 이력 보기")
+        Catch ex As Exception
+            AppLog.Write("ShowTask", ex)
+            lblLogMessage.Text = "로그를 읽지 못했습니다: " & ex.Message
+        End Try
+        gridLogs.ClearSelection()
+    End Sub
+
+    Private Sub OnAddLog(sender As Object, e As EventArgs)
+        Dim person = TryCast(cboPerson.SelectedItem, ContactItem)
+        If currentTaskId = 0 Then lblLogMessage.Text = "업무를 먼저 고르세요." : Return
+        If person Is Nothing Then lblLogMessage.Text = "담당자를 고르세요. (프로젝트 담당자가 없으면 [+ 새 프로젝트]에서 연결한 사람만 나옵니다)" : Return
+        If txtContent.Text.Trim() = "" Then lblLogMessage.Text = "내용을 입력하세요." : txtContent.Focus() : Return
+        Try
+            Repo.AddLog(currentTaskId, dtpLog.Value.ToString("yyyy-MM-dd"), cboCategory.Text.Trim(), person.Id, txtContent.Text)
+            txtContent.Text = ""
+            ShowDetail(currentProjectId)
+            txtContent.Focus()
+            statusText.Text = "로그를 기록했습니다."
+        Catch ex As Exception
+            AppLog.Write("AddLog", ex)
+            lblLogMessage.Text = "기록하지 못했습니다: " & ex.Message
+        End Try
+    End Sub
+
+    Private Sub OnLogCellClick(sender As Object, e As DataGridViewCellEventArgs)
+        If e.RowIndex < 0 Then Return
+        If e.ColumnIndex = colEdit.Index Then OpenLogEditor(e.RowIndex, False)
+        If e.ColumnIndex = colDelete.Index Then OpenLogEditor(e.RowIndex, True)
+    End Sub
+
+    Private Sub OnLogDoubleClick(sender As Object, e As DataGridViewCellEventArgs)
+        If e.RowIndex < 0 OrElse e.ColumnIndex = colEdit.Index OrElse e.ColumnIndex = colDelete.Index Then Return
+        OpenLogEditor(e.RowIndex, False)
+    End Sub
+
+    Private Sub OpenLogEditor(rowIndex As Integer, forDelete As Boolean)
+        Dim l = TryCast(gridLogs.Rows(rowIndex).Tag, LogLine)
+        Dim t = CurrentTask()
+        If l Is Nothing OrElse t Is Nothing Then Return
+        Using f As New LogEditForm(t.Title, t.Id, l, people, Repo.UsedCategories())
+            If forDelete Then f.FocusDelete()
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                ShowDetail(currentProjectId)
+                statusText.Text = If(forDelete, "로그를 처리했습니다. 내용은 변경 이력에 남아 있습니다.", "로그를 수정했습니다.")
+            End If
+        End Using
+    End Sub
+
+    Private Sub OnHistoryLink(sender As Object, e As LinkLabelLinkClickedEventArgs)
+        Dim t = CurrentTask()
+        If t Is Nothing Then Return
+        Using f As New HistoryForm(t.Title, t.Id)
+            f.ShowDialog(Me)
+        End Using
+    End Sub
+
+    Private Sub OnAddTask(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Using f As New TaskAddForm()
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                Try
+                    currentTaskId = Repo.AddTask(currentProjectId, f.TaskTitle, f.TaskDescription)
+                    ShowDetail(currentProjectId)
+                    statusText.Text = "업무를 추가했습니다."
+                Catch ex As Exception
+                    AppLog.Write("AddTask", ex)
+                    statusText.Text = "업무를 추가하지 못했습니다: " & ex.Message
+                End Try
+            End If
+        End Using
+    End Sub
+
+    Private Sub OnEditBasics(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Dim b = Repo.GetBasics(currentProjectId)
+        If b Is Nothing Then Return
+        Dim no = lblNo.Text.Split(" "c)(0)
+        Using f As New ProjectEditForm(no, b)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                LoadList(currentProjectId)
+                statusText.Text = "기본 정보를 저장했습니다."
+            End If
+        End Using
+    End Sub
 
     ' ================= 버튼 =================
 

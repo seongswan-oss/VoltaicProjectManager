@@ -41,14 +41,53 @@ Public Class ContactItem
     Public Property CompanyId As Long
     Public Property CompanyName As String = ""
     Public Property CompanyKind As String = ""
+    ''' <summary>프로젝트에서의 역할 (프로젝트 담당자 목록에서만 채움).</summary>
+    Public Property Role As String = ""
 
-    ''' <summary>콤보 표시: 이름 직책 (업체)</summary>
+    ''' <summary>콤보 표시: 이름 직책 (역할 또는 업체)</summary>
     Public ReadOnly Property Display As String
         Get
             Dim who = If(Position = "", Name, $"{Name} {Position}")
-            Return $"{who} ({CompanyName})"
+            Dim tail = If(Role <> "", Role, CompanyName)
+            Return $"{who} ({tail})"
         End Get
     End Property
+
+    Public Overrides Function ToString() As String
+        Return Display
+    End Function
+End Class
+
+Public Class LogLine
+    Public Property Id As Long
+    Public Property LogDate As String = ""
+    Public Property Category As String = ""
+    Public Property ContactId As Long
+    Public Property ContactName As String = ""
+    Public Property Content As String = ""
+    Public Property EditCount As Integer
+End Class
+
+Public Class HistoryLine
+    Public Property TaskLogId As Long
+    Public Property ChangedAt As String = ""
+    Public Property Action As String = ""
+    Public Property ByName As String = ""
+    Public Property PcUser As String = ""
+    Public Property Reason As String = ""
+    ''' <summary>바뀐 내용 (여러 줄: "내용: 이전 → 새").</summary>
+    Public Property Changes As String = ""
+End Class
+
+Public Class ProjectBasics
+    Public Property Id As Long
+    Public Property Name As String = ""
+    Public Property Stage As String = ""
+    Public Property BuildingUse As String = ""
+    Public Property Status As String = ""
+    Public Property StartDate As String = ""
+    Public Property DueDate As String = ""
+    Public Property Memo As String = ""
 End Class
 
 Public Class ProjectSummary

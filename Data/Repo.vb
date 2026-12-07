@@ -398,4 +398,257 @@ VALUES ($no, $name, $stage, $use, $start, $due, $folder) RETURNING Id;", tx)
         End Using
     End Sub
 
+    ' ---------------- 기본 정보 수정 ----------------
+
+    Public Function GetBasics(projectId As Long) As ProjectBasics
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "SELECT Id, Name, Stage, BuildingUse, Status, StartDate, DueDate, Memo FROM Projects WHERE Id = $id;")
+                Param(k, "$id", projectId)
+                Using r = k.ExecuteReader()
+                    If Not r.Read() Then Return Nothing
+                    Return New ProjectBasics With {
+                        .Id = r.GetInt64(0), .Name = Txt(r, 1), .Stage = Txt(r, 2), .BuildingUse = Txt(r, 3),
+                        .Status = Txt(r, 4), .StartDate = Txt(r, 5), .DueDate = Txt(r, 6), .Memo = Txt(r, 7)}
+                End Using
+            End Using
+        End Using
+    End Function
+
+    Public Sub UpdateBasics(b As ProjectBasics)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+UPDATE Projects
+SET Name = $name, Stage = $stage, BuildingUse = $use, Status = $status,
+    StartDate = $start, DueDate = $due, Memo = $memo, UpdatedAt = datetime('now', 'localtime')
+WHERE Id = $id;")
+                Param(k, "$id", b.Id)
+                Param(k, "$name", b.Name.Trim())
+                Param(k, "$stage", TextOrNull(b.Stage))
+                Param(k, "$use", TextOrNull(b.BuildingUse))
+                Param(k, "$status", b.Status)
+                Param(k, "$start", TextOrNull(b.StartDate))
+                Param(k, "$due", TextOrNull(b.DueDate))
+                Param(k, "$memo", TextOrNull(b.Memo))
+                k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ' ---------------- 업무 ----------------
+
+    Public Function AddTask(projectId As Long, title As String, description As String) As Long
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+INSERT INTO Tasks (ProjectId, Title, Description, SortOrder)
+VALUES ($p, $t, $d, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Tasks WHERE ProjectId = $p))
+RETURNING Id;")
+                Param(k, "$p", projectId)
+                Param(k, "$t", title.Trim())
+                Param(k, "$d", TextOrNull(description))
+                Return Convert.ToInt64(k.ExecuteScalar())
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>이 프로젝트에 연결된 사람 (자사 먼저). 로그 담당자·처리한 사람 콤보용.</summary>
+    Public Function ListProjectPeople(projectId As Long) As List(Of ContactItem)
+        Dim list As New List(Of ContactItem)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+SELECT ct.Id, ct.Name, ct.Position, co.Id, co.Name, co.Kind, pm.Role
+FROM ProjectMembers pm
+JOIN Contacts ct ON ct.Id = pm.ContactId
+JOIN Companies co ON co.Id = ct.CompanyId
+WHERE pm.ProjectId = $p
+ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, pm.SortOrder, pm.Id;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New ContactItem With {
+                            .Id = r.GetInt64(0), .Name = Txt(r, 1), .Position = Txt(r, 2),
+                            .CompanyId = r.GetInt64(3), .CompanyName = Txt(r, 4), .CompanyKind = Txt(r, 5), .Role = Txt(r, 6)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ' ---------------- 업무 로그 ----------------
+
+    Public Function ListTaskLogs(taskId As Long) As List(Of LogLine)
+        Dim list As New List(Of LogLine)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+SELECT l.Id, l.LogDate, l.Category, l.ContactId, ct.Name, l.Content,
+       (SELECT COUNT(*) FROM TaskLogHistory h WHERE h.TaskLogId = l.Id AND h.Action = '수정')
+FROM TaskLogs l JOIN Contacts ct ON ct.Id = l.ContactId
+WHERE l.TaskId = $t
+ORDER BY l.LogDate DESC, l.Id DESC;")
+                Param(k, "$t", taskId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(New LogLine With {
+                            .Id = r.GetInt64(0), .LogDate = Txt(r, 1), .Category = Txt(r, 2), .ContactId = r.GetInt64(3),
+                            .ContactName = Txt(r, 4), .Content = Txt(r, 5), .EditCount = r.GetInt32(6)})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ''' <summary>지금까지 쓴 구분 (모든 프로젝트). 자동 완성용.</summary>
+    Public Function UsedCategories() As List(Of String)
+        Dim list As New List(Of String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "SELECT DISTINCT Category FROM TaskLogs WHERE Category IS NOT NULL AND Category <> '' ORDER BY Category;")
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        list.Add(Txt(r, 0))
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    Public Function DeletedLogCount(taskId As Long) As Integer
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "SELECT COUNT(*) FROM TaskLogHistory WHERE TaskId = $t AND Action = '삭제';")
+                Param(k, "$t", taskId)
+                Return Convert.ToInt32(k.ExecuteScalar())
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' 변경 이력 표시에 쓸 "처리한 사람·사유·PC 사용자"를 같은 트랜잭션 안에서 AppState 에 적는다.
+    ''' DB 트리거가 이 값을 읽어 TaskLogHistory 에 남기고, 커밋 전에 지운다.
+    ''' </summary>
+    Private Sub SetEditor(c As SqliteConnection, tx As SqliteTransaction, editorId As Long, reason As String)
+        Using k = NewCmd(c, "INSERT OR REPLACE INTO AppState (Key, Value) VALUES ('EditorContactId', $e), ('EditReason', $r), ('PcUser', $pc);", tx)
+            Param(k, "$e", editorId.ToString())
+            Param(k, "$r", TextOrNull(reason))
+            Param(k, "$pc", Environment.UserName)
+            k.ExecuteNonQuery()
+        End Using
+    End Sub
+
+    Private Sub ClearEditor(c As SqliteConnection, tx As SqliteTransaction)
+        Using k = NewCmd(c, "DELETE FROM AppState WHERE Key IN ('EditorContactId', 'EditReason', 'PcUser');", tx)
+            k.ExecuteNonQuery()
+        End Using
+    End Sub
+
+    ''' <summary>로그 기록. 처리한 사람 = 로그 담당자.</summary>
+    Public Function AddLog(taskId As Long, logDate As String, category As String, contactId As Long, content As String) As Long
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, contactId, "")
+                Dim id As Long
+                Using k = NewCmd(c, "INSERT INTO TaskLogs (TaskId, LogDate, Category, ContactId, Content) VALUES ($t, $d, $g, $p, $c) RETURNING Id;", tx)
+                    Param(k, "$t", taskId)
+                    Param(k, "$d", logDate)
+                    Param(k, "$g", TextOrNull(category))
+                    Param(k, "$p", contactId)
+                    Param(k, "$c", content.Trim())
+                    id = Convert.ToInt64(k.ExecuteScalar())
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
+                Return id
+            End Using
+        End Using
+    End Function
+
+    Public Sub UpdateLog(logId As Long, logDate As String, category As String, contactId As Long, content As String,
+                         editorId As Long, reason As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, editorId, reason)
+                Using k = NewCmd(c, "
+UPDATE TaskLogs SET LogDate = $d, Category = $g, ContactId = $p, Content = $c, UpdatedAt = datetime('now', 'localtime')
+WHERE Id = $id;", tx)
+                    Param(k, "$id", logId)
+                    Param(k, "$d", logDate)
+                    Param(k, "$g", TextOrNull(category))
+                    Param(k, "$p", contactId)
+                    Param(k, "$c", content.Trim())
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
+
+    Public Sub DeleteLog(logId As Long, editorId As Long, reason As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                SetEditor(c, tx, editorId, reason)
+                Using k = NewCmd(c, "DELETE FROM TaskLogs WHERE Id = $id;", tx)
+                    Param(k, "$id", logId)
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>변경 이력 (최신순). logId 가 0 이면 업무 전체 (삭제된 로그 포함).</summary>
+    Public Function ListHistory(taskId As Long, logId As Long) As List(Of HistoryLine)
+        Dim list As New List(Of HistoryLine)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "
+SELECT TaskLogId, ChangedAt, Action, ByName, PcUser, Reason,
+       OldLogDate, OldCategory, OldContactName, OldContent,
+       NewLogDate, NewCategory, NewContactName, NewContent
+FROM TaskLogHistory
+WHERE TaskId = $t AND ($log = 0 OR TaskLogId = $log)
+ORDER BY ChangedAt DESC, Id DESC;")
+                Param(k, "$t", taskId)
+                Param(k, "$log", logId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        Dim h As New HistoryLine With {
+                            .TaskLogId = r.GetInt64(0), .ChangedAt = Txt(r, 1), .Action = Txt(r, 2),
+                            .ByName = Txt(r, 3), .PcUser = Txt(r, 4), .Reason = Txt(r, 5)}
+                        Dim oldVals = {Txt(r, 6), Txt(r, 7), Txt(r, 8), Txt(r, 9)}
+                        Dim newVals = {Txt(r, 10), Txt(r, 11), Txt(r, 12), Txt(r, 13)}
+                        h.Changes = DescribeChange(h.Action, oldVals, newVals)
+                        list.Add(h)
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ''' <summary>이력 한 줄의 "바뀐 내용" 글자를 만든다. 값 순서: 날짜, 구분, 담당자, 내용.</summary>
+    Private Function DescribeChange(action As String, oldVals As String(), newVals As String()) As String
+        Dim labels = {"날짜", "구분", "담당자", "내용"}
+        Select Case action
+            Case "등록"
+                Return $"처음 기록: {JoinLog(newVals)}"
+            Case "삭제"
+                Return $"삭제된 로그: {JoinLog(oldVals)}"
+            Case Else
+                Dim parts As New List(Of String)
+                For i = 0 To labels.Length - 1
+                    If oldVals(i) <> newVals(i) Then
+                        Dim before = If(oldVals(i) = "", "(없음)", oldVals(i))
+                        Dim after = If(newVals(i) = "", "(없음)", newVals(i))
+                        parts.Add($"{labels(i)}: {before} → {after}")
+                    End If
+                Next
+                Return String.Join(Environment.NewLine, parts)
+        End Select
+    End Function
+
+    Private Function JoinLog(vals As String()) As String
+        Return String.Join(" · ", vals.Where(Function(v) v <> ""))
+    End Function
+
 End Module
