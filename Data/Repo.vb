@@ -199,11 +199,11 @@ ORDER BY pc.SortOrder, pc.Id;")
                 End Using
             End Using
 
-            Using k = NewCmd(c, "SELECT Name, Path, OpenWith FROM ProjectFolders WHERE ProjectId = $id ORDER BY SortOrder, Id;")
+            Using k = NewCmd(c, "SELECT Name, Path, OpenWith, Id FROM ProjectFolders WHERE ProjectId = $id ORDER BY SortOrder, Id;")
                 Param(k, "$id", id)
                 Using r = k.ExecuteReader()
                     While r.Read()
-                        p.Folders.Add(New FolderLine With {.Name = Txt(r, 0), .Path = Txt(r, 1), .OpenWith = Txt(r, 2)})
+                        p.Folders.Add(New FolderLine With {.Name = Txt(r, 0), .Path = Txt(r, 1), .OpenWith = Txt(r, 2), .Id = r.GetInt64(3)})
                     End While
                 End Using
             End Using
@@ -938,6 +938,58 @@ ORDER BY CASE co.Kind WHEN '자사' THEN 0 ELSE 1 END, co.Kind, co.Name;")
             Using k = NewCmd(c, "DELETE FROM Contacts WHERE Id = $id;")
                 Param(k, "$id", id)
                 k.ExecuteNonQuery()
+            End Using
+        End Using
+    End Sub
+
+    ' ---------------- 연결 폴더 ----------------
+
+    ''' <summary>
+    ''' 폴더 연결 저장 (한 트랜잭션). rootPath 가 Nothing 이면 프로젝트 폴더는 그대로.
+    ''' removedIds = 연결만 끊을 폴더 (디스크는 건드리지 않음), updates = 이름 · 열 프로그램 바꾼 것, adds = 새로 연결.
+    ''' 완료 프로젝트는 DB가 거부하고, 설계변경 중에는 추가만 된다.
+    ''' </summary>
+    Public Sub SaveFolders(projectId As Long, rootPath As String, removedIds As List(Of Long),
+                           updates As List(Of FolderLine), adds As List(Of FolderLine))
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                If rootPath IsNot Nothing Then
+                    Using k = NewCmd(c, "UPDATE Projects SET FolderPath = $f WHERE Id = $p AND COALESCE(FolderPath, '') <> $f;", tx)
+                        Param(k, "$p", projectId)
+                        Param(k, "$f", rootPath.Trim())
+                        k.ExecuteNonQuery()
+                    End Using
+                End If
+                For Each fid As Long In removedIds
+                    Using k = NewCmd(c, "DELETE FROM ProjectFolders WHERE Id = $id AND ProjectId = $p;", tx)
+                        Param(k, "$id", fid)
+                        Param(k, "$p", projectId)
+                        k.ExecuteNonQuery()
+                    End Using
+                Next
+                For Each f As FolderLine In updates
+                    Using k = NewCmd(c, "
+UPDATE ProjectFolders SET Name = $n, OpenWith = $w
+WHERE Id = $id AND ProjectId = $p AND (Name IS NOT $n OR OpenWith IS NOT $w);", tx)
+                        Param(k, "$id", f.Id)
+                        Param(k, "$p", projectId)
+                        Param(k, "$n", f.Name.Trim())
+                        Param(k, "$w", f.OpenWith)
+                        k.ExecuteNonQuery()
+                    End Using
+                Next
+                For Each f As FolderLine In adds
+                    Using k = NewCmd(c, "
+INSERT INTO ProjectFolders (ProjectId, Name, Path, OpenWith, SortOrder)
+VALUES ($p, $n, $path, $w, (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM ProjectFolders WHERE ProjectId = $p));", tx)
+                        Param(k, "$p", projectId)
+                        Param(k, "$n", f.Name.Trim())
+                        Param(k, "$path", f.Path)
+                        Param(k, "$w", f.OpenWith)
+                        k.ExecuteNonQuery()
+                    End Using
+                Next
+                tx.Commit()
             End Using
         End Using
     End Sub

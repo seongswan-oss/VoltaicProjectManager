@@ -139,6 +139,7 @@ Public Class PartnerLine
 End Class
 
 Public Class FolderLine
+    Public Property Id As Long
     Public Property Name As String = ""
     Public Property Path As String = ""
     Public Property OpenWith As String = ""

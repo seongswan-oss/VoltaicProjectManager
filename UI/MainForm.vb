@@ -240,7 +240,7 @@ Public Class MainForm
         detailBody.Controls.Add(gridStaff)
         detailBody.Controls.Add(SectionWithButton("발주처 · 원청 · 협력사 · 시공 · 감리", "+ 관계사 추가", AddressOf OnAddPartner))
         detailBody.Controls.Add(gridPartners)
-        detailBody.Controls.Add(UiKit.SectionLabel("연결 폴더"))
+        detailBody.Controls.Add(SectionWithButton("연결 폴더", "폴더 연결 · 수정", AddressOf OnLinkFolders))
         detailBody.Controls.Add(folderBar)
 
         detailHost.Controls.Add(detailBody)
@@ -401,7 +401,7 @@ Public Class MainForm
                 folderBar.Controls.Add(FolderButton(f.Name, f.Path))
             End If
         Next
-        If folderBar.Controls.Count = 0 Then folderBar.Controls.Add(UiKit.NoteLabel("연결된 폴더가 없습니다."))
+        If folderBar.Controls.Count = 0 Then folderBar.Controls.Add(UiKit.NoteLabel("연결된 폴더가 없습니다. [폴더 연결 · 수정]으로 연결하세요."))
     End Sub
 
     Private Function FolderButton(caption As String, target As String) As Button
@@ -423,8 +423,10 @@ Public Class MainForm
         btnMain.Margin = New Padding(0)
         Dim arrow = UiKit.MakeButton("▾", Nothing)
         arrow.Margin = New Padding(0)
-        arrow.Padding = New Padding(2, 0, 2, 0)
-        arrow.MinimumSize = New Size(28, 32)
+        arrow.AutoSize = False
+        arrow.Padding = New Padding(0)
+        arrow.MinimumSize = New Size(0, 0)
+        arrow.Size = New Size(28, 32)
         arrow.BackColor = UiKit.Ground
         toolTips.SetToolTip(arrow, $"{caption}: {program}(으)로 열기")
         AddHandler arrow.Click, Sub(s As Object, e As EventArgs) ShowFolderMenu(arrow, folder, program)
@@ -464,6 +466,18 @@ Public Class MainForm
             If dlg.ShowDialog(Me) <> DialogResult.OK Then Return
             Dim err = ProgramLauncher.OpenWith(program, dlg.FileName)
             statusText.Text = If(err = "", $"{IO.Path.GetFileName(dlg.FileName)} — {program}(으)로 열었습니다.", err)
+        End Using
+    End Sub
+
+    Private Sub OnLinkFolders(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Dim p = Repo.GetProject(currentProjectId)
+        If p Is Nothing Then Return
+        Using f As New FolderLinkForm(p, inChange)
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                ShowDetail(currentProjectId)
+                statusText.Text = "연결 폴더를 저장했습니다."
+            End If
         End Using
     End Sub
 

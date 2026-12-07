@@ -28,10 +28,10 @@ Public Class ProgramPathsForm
             Dim box As New TextBox With {.Width = 460, .Text = ProgramLauncher.GetPath(prog)}
             boxes(prog) = box
             Dim progName = prog
-            Dim browse = UiKit.MakeButton("찾아보기", Sub(s As Object, e As EventArgs) Browse(progName))
+            Dim btnBrowse = UiKit.MakeButton("찾아보기", Sub(s As Object, e As EventArgs) Browse(progName))
             t.Controls.Add(UiKit.FieldLabel(prog), 0, rowNo)
             t.Controls.Add(box, 1, rowNo)
-            t.Controls.Add(browse, 2, rowNo)
+            t.Controls.Add(btnBrowse, 2, rowNo)
             rowNo += 1
         Next
         Dim note = UiKit.NoteLabel("비워 두면 그 프로그램은 쓰지 않습니다. 폴더 버튼 본체는 지금처럼 탐색기로 엽니다.")

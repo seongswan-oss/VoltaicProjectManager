@@ -225,8 +225,49 @@ Public Class NewProjectForm
         For Each g As DataGridView In {gridTasks, gridMembers, gridPartners}
             AddHandler g.DataError, Sub(s As Object, ev As DataGridViewDataErrorEventArgs) ev.ThrowException = False
             AddHandler g.CurrentCellDirtyStateChanged, AddressOf CommitComboImmediately
+            ' 줄마다 [빼기] (저장 전이라 한 번 누르면 바로 빠짐)
+            g.Columns.Add(New DataGridViewButtonColumn With {
+                .Name = RemoveColumnName, .HeaderText = "", .Text = "빼기", .UseColumnTextForButtonValue = True,
+                .Width = 56, .AutoSizeMode = DataGridViewAutoSizeColumnMode.None})
+            AddHandler g.CellContentClick, AddressOf OnRemoveRowClick
+            AddHandler g.EditingControlShowing, AddressOf OnEditingControlShowing
         Next
         AddHandler gridPartners.CellValueChanged, AddressOf OnPartnerCellChanged
+    End Sub
+
+    Private Const RemoveColumnName As String = "colRemove"
+    Private editingGrid As DataGridView
+
+    Private Sub OnRemoveRowClick(sender As Object, e As DataGridViewCellEventArgs)
+        Dim g = DirectCast(sender, DataGridView)
+        If e.RowIndex < 0 OrElse e.ColumnIndex < 0 OrElse g.Columns(e.ColumnIndex).Name <> RemoveColumnName Then Return
+        If g.Rows(e.RowIndex).IsNewRow Then Return
+        g.CancelEdit()
+        g.EndEdit()
+        g.Rows.RemoveAt(e.RowIndex)
+        lblMessage.ForeColor = UiKit.Muted
+        lblMessage.Text = "줄을 뺐습니다."
+    End Sub
+
+    ''' <summary>콤보 칸에서 Delete(또는 Backspace) 키 = 그 칸만 비우기.</summary>
+    Private Sub OnEditingControlShowing(sender As Object, e As DataGridViewEditingControlShowingEventArgs)
+        editingGrid = DirectCast(sender, DataGridView)
+        Dim combo = TryCast(e.Control, ComboBox)
+        If combo Is Nothing Then Return
+        RemoveHandler combo.KeyDown, AddressOf OnComboKeyDown
+        AddHandler combo.KeyDown, AddressOf OnComboKeyDown
+    End Sub
+
+    Private Sub OnComboKeyDown(sender As Object, e As KeyEventArgs)
+        If e.KeyCode <> Keys.Delete AndAlso e.KeyCode <> Keys.Back Then Return
+        Dim g = editingGrid
+        If g Is Nothing OrElse g.CurrentCell Is Nothing Then Return
+        e.Handled = True
+        e.SuppressKeyPress = True
+        Dim cell = g.CurrentCell
+        g.EndEdit()
+        cell.Value = Nothing
+        If g Is gridPartners AndAlso cell.ColumnIndex = colPartnerCompany.Index Then FilterPartnerContacts(cell.OwningRow)
     End Sub
 
     ''' <summary>콤보에서 고르자마자 값이 반영되도록.</summary>
