@@ -17,7 +17,7 @@ Public Class TodoHistoryForm
     Private ReadOnly gridHistory As DataGridView = UiKit.MakeTodoHistoryGrid()
     Private ReadOnly colRestore As New DataGridViewButtonColumn With {
         .HeaderText = "", .Text = "복원", .UseColumnTextForButtonValue = False, .Width = 64,
-        .AutoSizeMode = DataGridViewAutoSizeColumnMode.None, .FlatStyle = FlatStyle.Flat}
+        .AutoSizeMode = DataGridViewAutoSizeColumnMode.None}
 
     ''' <summary>복원을 한 번이라도 했으면 True (메인 화면 새로고침용).</summary>
     Public Property Changed As Boolean
@@ -84,6 +84,7 @@ Public Class TodoHistoryForm
                     row.Cells(colRestore.Index) = New DataGridViewTextBoxCell With {.Value = ""}
                 End If
             Next
+            gridHistory.ClearSelection()
         Catch ex As Exception
             AppLog.Write("ListTodoHistory", ex)
             lblMessage.Text = "변경 이력을 읽지 못했습니다: " & ex.Message

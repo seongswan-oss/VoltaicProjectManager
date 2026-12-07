@@ -7,7 +7,7 @@
 Public Module Schema
 
     ''' <summary>이 프로그램이 아는 최신 구조 버전.</summary>
-    Public Const LatestVersion As Integer = 4
+    Public Const LatestVersion As Integer = 5
 
     ''' <summary>version - 1 에서 version 으로 올리는 SQL.</summary>
     Public Function StepSql(version As Integer) As String
@@ -16,6 +16,7 @@ Public Module Schema
             Case 2 : Return V2()
             Case 3 : Return V3()
             Case 4 : Return V4()
+            Case 5 : Return V5()
             Case Else
                 Throw New ArgumentOutOfRangeException(NameOf(version), $"알 수 없는 DB 구조 버전: {version}")
         End Select
@@ -473,6 +474,24 @@ BEGIN SELECT RAISE(ABORT, '할 일 변경 이력은 고칠 수 없습니다.'); 
 CREATE TRIGGER TR_TodoHistory_NoDelete BEFORE DELETE ON TodoHistory
 WHEN {NoMove}
 BEGIN SELECT RAISE(ABORT, '할 일 변경 이력은 지울 수 없습니다.'); END;
+"
+    End Function
+
+    ' ------------------------------------------------------------------
+    ' 버전 5: 리비전은 추가만 (도면 리비전 원칙)
+    ' ------------------------------------------------------------------
+    '  - 기록한 리비전은 고치거나 지울 수 없다. 잘못 쓴 것은 다음 리비전으로 바로잡는다.
+    '  - 완료 DB 이동 때만 예외 (AllowMove)
+    ' ------------------------------------------------------------------
+    Private Function V5() As String
+        Return $"
+CREATE TRIGGER TR_Revisions_NoUpdate BEFORE UPDATE ON Revisions
+WHEN {NoMove}
+BEGIN SELECT RAISE(ABORT, '기록한 리비전은 고칠 수 없습니다. 다음 리비전으로 바로잡으세요.'); END;
+
+CREATE TRIGGER TR_Revisions_NoDelete BEFORE DELETE ON Revisions
+WHEN {NoMove}
+BEGIN SELECT RAISE(ABORT, '기록한 리비전은 지울 수 없습니다. 다음 리비전으로 바로잡으세요.'); END;
 "
     End Function
 

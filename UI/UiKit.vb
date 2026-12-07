@@ -154,7 +154,8 @@ Public Module UiKit
         AddTextColumn(g, "처리", 1, 52)
         AddTextColumn(g, "할 일", 30)
         AddTextColumn(g, "처리한 사람", 1, 100)
-        AddTextColumn(g, "사유", 1, 150)
+        Dim reasonCol = AddTextColumn(g, "사유", 1, 150)
+        reasonCol.DefaultCellStyle.WrapMode = DataGridViewTriState.True
         Dim changes = AddTextColumn(g, "바뀐 내용", 70)
         changes.DefaultCellStyle.WrapMode = DataGridViewTriState.True
         g.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells

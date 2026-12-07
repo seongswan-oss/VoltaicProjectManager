@@ -69,6 +69,14 @@ Public Module SelfTest
                 Check(sb, failed, "할 일 변경 이력 고치기 → 거부",
                       Not Attempt(c, "UPDATE TodoHistory SET Reason = 'x';"))
 
+                ' --- 리비전은 추가만 (구조 v5) ---
+                Check(sb, failed, "리비전 추가 → 허용",
+                      Attempt(c, "INSERT INTO Revisions (ProjectId, RevNo, RevDate, Content) VALUES (1, 'R0', '2026-11-10', '최초');"))
+                Check(sb, failed, "리비전 고치기 → 거부",
+                      Not Attempt(c, "UPDATE Revisions SET Content = 'x' WHERE ProjectId = 1;"))
+                Check(sb, failed, "리비전 지우기 → 거부",
+                      Not Attempt(c, "DELETE FROM Revisions WHERE ProjectId = 1;"))
+
                 ' --- 완료 처리 ---
                 Database.Exec(c, "UPDATE Projects SET Status = '완료', CompletedAt = '2026-11-10' WHERE Id = 1;")
                 Check(sb, failed, "완료 후 로그 추가 → 거부",

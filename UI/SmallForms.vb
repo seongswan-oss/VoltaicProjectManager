@@ -194,3 +194,77 @@ Public Class ProjectEditForm
         End Try
     End Sub
 End Class
+
+''' <summary>
+''' 리비전 기록 (목업 "추가 기능 ②"). 번호는 다음 번호를 미리 채우고 바꿀 수 있다.
+''' 기록한 리비전은 고치거나 지울 수 없으므로 저장 전에 한 번 더 확인한다.
+''' </summary>
+Public Class RevisionAddForm
+    Inherits Form
+
+    Private ReadOnly projectId As Long
+    Private ReadOnly txtNo As New TextBox With {.Width = 90}
+    Private ReadOnly dtpDate As New DateTimePicker With {.Format = DateTimePickerFormat.Short, .Width = 140}
+    Private ReadOnly txtContent As New TextBox With {.Width = 460, .Multiline = True, .Height = 76, .ScrollBars = ScrollBars.Vertical}
+    Private ReadOnly lblMessage As New Label With {.AutoSize = True, .ForeColor = UiKit.ErrorRed, .MaximumSize = New Size(460, 0)}
+
+    ''' <summary>저장한 리비전 번호.</summary>
+    Public Property SavedRevNo As String = ""
+
+    Public Sub New(projectId As Long, projectTitle As String, suggestedNo As String, changeNo As String)
+        Me.projectId = projectId
+        Text = "리비전 기록 — " & projectTitle
+        Font = UiKit.BaseFont()
+        FormBorderStyle = FormBorderStyle.FixedDialog
+        MaximizeBox = False
+        MinimizeBox = False
+        StartPosition = FormStartPosition.CenterParent
+        AutoSize = True
+        AutoSizeMode = AutoSizeMode.GrowAndShrink
+        Padding = New Padding(16)
+
+        txtNo.Text = suggestedNo
+        dtpDate.Value = Date.Today
+
+        Dim t As New TableLayoutPanel With {.AutoSize = True, .ColumnCount = 2, .Dock = DockStyle.Fill}
+        t.Controls.Add(UiKit.FieldLabel("리비전 *"), 0, 0) : t.Controls.Add(txtNo, 1, 0)
+        t.Controls.Add(UiKit.FieldLabel("날짜 *"), 0, 1) : t.Controls.Add(dtpDate, 1, 1)
+        t.Controls.Add(UiKit.FieldLabel("변경 내용 *"), 0, 2) : t.Controls.Add(txtContent, 1, 2)
+        Dim noteText = "기록한 리비전은 고치거나 지울 수 없습니다. 잘못 쓴 것은 다음 리비전으로 바로잡습니다."
+        If changeNo <> "" Then noteText &= Environment.NewLine & $"{changeNo} 진행 중이라 이 리비전에 설계변경 표시가 붙습니다."
+        Dim note = UiKit.NoteLabel(noteText)
+        note.MaximumSize = New Size(460, 0)
+        t.Controls.Add(note, 1, 3)
+        t.Controls.Add(lblMessage, 1, 4)
+        Dim bar As New FlowLayoutPanel With {.AutoSize = True, .FlowDirection = FlowDirection.RightToLeft, .Anchor = AnchorStyles.Right}
+        Dim btnOk = UiKit.MakeButton("기록", AddressOf OnOk, primary:=True)
+        Dim btnCancel = UiKit.MakeButton("취소", Nothing)
+        btnCancel.DialogResult = DialogResult.Cancel
+        bar.Controls.Add(btnOk)
+        bar.Controls.Add(btnCancel)
+        t.Controls.Add(bar, 1, 5)
+        Controls.Add(t)
+        CancelButton = btnCancel
+    End Sub
+
+    Private Sub OnOk(sender As Object, e As EventArgs)
+        Dim revNo = txtNo.Text.Trim()
+        Dim content = txtContent.Text.Trim()
+        If revNo = "" Then lblMessage.Text = "리비전 번호를 입력하세요." : txtNo.Focus() : Return
+        If content = "" Then lblMessage.Text = "변경 내용을 입력하세요." : txtContent.Focus() : Return
+        Dim revDate = dtpDate.Value.ToString("yyyy-MM-dd")
+        Dim ask = MessageBox.Show(Me, $"{revNo} ({revDate}) 을(를) 기록합니다." & Environment.NewLine &
+                                  "기록한 뒤에는 고치거나 지울 수 없습니다. 계속할까요?",
+                                  "리비전 기록", MessageBoxButtons.OKCancel, MessageBoxIcon.Question)
+        If ask <> DialogResult.OK Then Return
+        Try
+            Repo.AddRevision(projectId, revNo, revDate, content)
+            SavedRevNo = revNo
+            DialogResult = DialogResult.OK
+            Close()
+        Catch ex As Exception
+            AppLog.Write("AddRevision", ex)
+            lblMessage.Text = "기록하지 못했습니다: " & Repo.FriendlyError(ex)
+        End Try
+    End Sub
+End Class

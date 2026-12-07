@@ -44,6 +44,7 @@ Public Class MainForm
     Private people As New List(Of ContactItem)
     Private ReadOnly gridStaff As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly gridPartners As DataGridView = UiKit.MakeGrid(True)
+    Private ReadOnly gridRevisions As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly folderBar As New FlowLayoutPanel With {.AutoSize = True, .WrapContents = True}
     Private ReadOnly lblEmpty As New Label With {.AutoSize = True, .ForeColor = UiKit.Muted, .Padding = New Padding(24), .Text = "왼쪽에서 프로젝트를 고르거나 [+ 새 프로젝트]로 만드세요."}
     ' 아래
@@ -182,7 +183,14 @@ Public Class MainForm
         colPartnerRemove = AddButtonColumn(gridPartners, "제외")
         AddHandler gridPartners.CellContentClick, AddressOf OnPartnerCellClick
 
-        For Each g As DataGridView In {gridStaff, gridPartners}
+        UiKit.AddTextColumn(gridRevisions, "리비전", 1, 70)
+        UiKit.AddTextColumn(gridRevisions, "날짜", 1, 90)
+        UiKit.AddTextColumn(gridRevisions, "변경 내용", 100)
+        UiKit.AddTextColumn(gridRevisions, "설계변경", 1, 90)
+        gridRevisions.Columns(0).DefaultCellStyle.ForeColor = UiKit.Accent
+        gridRevisions.Columns(0).DefaultCellStyle.Font = New Font(UiKit.BaseFont(), FontStyle.Bold)
+
+        For Each g As DataGridView In {gridStaff, gridPartners, gridRevisions}
             g.Anchor = AnchorStyles.Left Or AnchorStyles.Right
             g.ScrollBars = ScrollBars.None
             g.TabStop = False
@@ -213,6 +221,9 @@ Public Class MainForm
         detailBody.Controls.Add(BuildTaskArea())
         detailBody.Controls.Add(BuildTodoHead())
         detailBody.Controls.Add(BuildTodoArea())
+        detailBody.Controls.Add(SectionWithButton("리비전", "+ 리비전 기록", AddressOf OnAddRevision))
+        detailBody.Controls.Add(UiKit.NoteLabel("기록한 리비전은 고치거나 지울 수 없습니다. 잘못 쓴 것은 다음 리비전으로 바로잡습니다."))
+        detailBody.Controls.Add(gridRevisions)
         detailBody.Controls.Add(SectionWithButton("프로젝트 담당자", "+ 담당자 추가", AddressOf OnAddMember))
         detailBody.Controls.Add(UiKit.NoteLabel("로그를 쓸 때 여기 있는 사람 중에서 고릅니다. 제외해도 그 사람이 쓴 로그는 남습니다."))
         detailBody.Controls.Add(gridStaff)
@@ -366,6 +377,7 @@ Public Class MainForm
         Next
 
         ShowTodos(p.Id)
+        ShowRevisions(p.Id)
 
         folderBar.Controls.Clear()
         If p.FolderPath <> "" Then
@@ -657,6 +669,38 @@ Public Class MainForm
         End Try
         btnTodoHistory.Text = If(deleted = 0, "할 일 변경 이력", $"할 일 변경 이력 · 삭제 {deleted}건")
         btnTodoHistory.ForeColor = If(deleted = 0, UiKit.Ink, UiKit.Accent)
+    End Sub
+
+    Private Sub ShowRevisions(projectId As Long)
+        gridRevisions.Rows.Clear()
+        Try
+            For Each rv As RevisionLine In Repo.ListRevisions(projectId)
+                Dim i = gridRevisions.Rows.Add(rv.RevNo, rv.RevDate, rv.Content, rv.ChangeNo)
+                If rv.ChangeNo <> "" Then gridRevisions.Rows(i).DefaultCellStyle.BackColor = Color.FromArgb(&HFD, &HF6, &HEC)
+            Next
+        Catch ex As Exception
+            AppLog.Write("ListRevisions", ex)
+            statusText.Text = "리비전을 읽지 못했습니다: " & ex.Message
+        End Try
+        gridRevisions.ClearSelection()
+        UiKit.FitHeight(gridRevisions)
+    End Sub
+
+    Private Sub OnAddRevision(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Dim suggested As String
+        Try
+            suggested = Repo.NextRevNo(currentProjectId)
+        Catch ex As Exception
+            AppLog.Write("NextRevNo", ex)
+            suggested = ""
+        End Try
+        Using f As New RevisionAddForm(currentProjectId, currentTitle, suggested, If(inChange, openChangeNo, ""))
+            If f.ShowDialog(Me) = DialogResult.OK Then
+                ShowDetail(currentProjectId)
+                statusText.Text = $"{f.SavedRevNo} 리비전을 기록했습니다."
+            End If
+        End Using
     End Sub
 
     Private Sub OnTodoHistory(sender As Object, e As EventArgs)

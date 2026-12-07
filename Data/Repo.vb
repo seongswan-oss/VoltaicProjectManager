@@ -1217,6 +1217,52 @@ WHERE r.ProjectId = $p ORDER BY r.RevDate DESC, r.Id DESC;")
         Return list
     End Function
 
+    ''' <summary>다음 리비전 번호 제안: 없으면 R0, 있으면 R(가장 큰 번호 + 1).</summary>
+    Public Function NextRevNo(projectId As Long) As String
+        Dim maxNo = -1
+        Dim count = 0
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using k = NewCmd(c, "SELECT RevNo FROM Revisions WHERE ProjectId = $p;")
+                Param(k, "$p", projectId)
+                Using r = k.ExecuteReader()
+                    While r.Read()
+                        count += 1
+                        Dim m = System.Text.RegularExpressions.Regex.Match(Txt(r, 0).Trim(), "^[Rr](\d+)$")
+                        If m.Success Then maxNo = Math.Max(maxNo, Integer.Parse(m.Groups(1).Value))
+                    End While
+                End Using
+            End Using
+        End Using
+        If maxNo >= 0 Then Return "R" & (maxNo + 1).ToString()
+        Return "R" & count.ToString()
+    End Function
+
+    ''' <summary>리비전 기록 (추가만). 같은 번호가 있으면 거부. 설계변경 중이면 그 설계변경 표시가 붙는다.</summary>
+    Public Sub AddRevision(projectId As Long, revNo As String, revDate As String, content As String)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                Using k = NewCmd(c, "SELECT COUNT(*) FROM Revisions WHERE ProjectId = $p AND upper(trim(RevNo)) = upper($n);", tx)
+                    Param(k, "$p", projectId)
+                    Param(k, "$n", revNo.Trim())
+                    If Convert.ToInt32(k.ExecuteScalar()) > 0 Then
+                        Throw New InvalidOperationException($"{revNo.Trim()} 번호는 이미 있습니다. 다른 번호를 쓰세요.")
+                    End If
+                End Using
+                Using k = NewCmd(c, "
+INSERT INTO Revisions (ProjectId, RevNo, RevDate, Content, DesignChangeId)
+VALUES ($p, $n, $d, $t,
+        (SELECT Id FROM DesignChanges WHERE ProjectId = $p AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1));", tx)
+                    Param(k, "$p", projectId)
+                    Param(k, "$n", revNo.Trim())
+                    Param(k, "$d", revDate)
+                    Param(k, "$t", content.Trim())
+                    k.ExecuteNonQuery()
+                End Using
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
+
     ''' <summary>프로젝트의 모든 업무 로그를 날짜순(최신 먼저) 한 줄로. contactName 이 있으면 그 사람만.</summary>
     Public Function ListProjectLogs(projectId As Long, Optional dbPath As String = "") As List(Of ProjectLogLine)
         Dim list As New List(Of ProjectLogLine)
