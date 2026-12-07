@@ -1044,27 +1044,42 @@ WHERE Id = $id;", tx)
         End Using
     End Sub
 
+    ''' <summary>복원할 때 이력 사유에 남기는 문구. 이 문구로 "이미 복원함"을 판별한다.</summary>
+    Public Function RestoreReason(oldTodoId As Long) As String
+        Return $"삭제한 할 일 복원 (원래 #{oldTodoId})"
+    End Function
+
+    Private Const RestoredSql As String =
+        "EXISTS (SELECT 1 FROM TodoHistory r WHERE r.ProjectId = h.ProjectId AND r.Action = '등록' " &
+        "AND r.Reason = '삭제한 할 일 복원 (원래 #' || h.TodoId || ')')"
+
     ''' <summary>할 일 변경 이력 (최신순). todoId = 0 이면 프로젝트 전체 (삭제된 할 일 포함).</summary>
-    Public Function ListTodoHistory(projectId As Long, todoId As Long, Optional dbPath As String = "") As List(Of HistoryLine)
+    Public Function ListTodoHistory(projectId As Long, todoId As Long, Optional dbPath As String = "",
+                                    Optional deletedOnly As Boolean = False) As List(Of HistoryLine)
         Dim list As New List(Of HistoryLine)
         Using c = OpenDb(dbPath)
-            Using k = NewCmd(c, "
-SELECT TodoId, ChangedAt, Action, ByName, PcUser, Reason,
-       OldText, OldIsDone, OldDoneAt, OldDoneByName,
-       NewText, NewIsDone, NewDoneAt, NewDoneByName
-FROM TodoHistory
-WHERE ProjectId = $p AND ($t = 0 OR TodoId = $t)
-ORDER BY ChangedAt DESC, Id DESC;")
+            Using k = NewCmd(c, $"
+SELECT h.TodoId, h.ChangedAt, h.Action, h.ByName, h.PcUser, h.Reason,
+       h.OldText, h.OldIsDone, h.OldDoneAt, h.OldDoneByName,
+       h.NewText, h.NewIsDone, h.NewDoneAt, h.NewDoneByName,
+       h.Id, CASE WHEN h.Action = '삭제' AND NOT {RestoredSql} THEN 1 ELSE 0 END
+FROM TodoHistory h
+WHERE h.ProjectId = $p AND ($t = 0 OR h.TodoId = $t) AND ($del = 0 OR h.Action = '삭제')
+ORDER BY h.ChangedAt DESC, h.Id DESC;")
                 Param(k, "$p", projectId)
                 Param(k, "$t", todoId)
+                Param(k, "$del", If(deletedOnly, 1, 0))
                 Using r = k.ExecuteReader()
                     While r.Read()
                         Dim h As New HistoryLine With {
                             .TaskLogId = r.GetInt64(0), .ChangedAt = Txt(r, 1), .Action = Txt(r, 2),
-                            .ByName = Txt(r, 3), .PcUser = Txt(r, 4), .Reason = Txt(r, 5)}
+                            .ByName = Txt(r, 3), .PcUser = Txt(r, 4), .Reason = Txt(r, 5),
+                            .HistoryId = r.GetInt64(14), .Restorable = (r.GetInt64(15) = 1)}
                         Dim oldVals = {Txt(r, 6), DoneWord(Txt(r, 7)), Txt(r, 8), Txt(r, 9)}
                         Dim newVals = {Txt(r, 10), DoneWord(Txt(r, 11)), Txt(r, 12), Txt(r, 13)}
+                        h.Subject = If(newVals(0) <> "", newVals(0), oldVals(0))
                         h.Changes = DescribeTodoChange(h.Action, oldVals, newVals)
+                        If h.Action = "삭제" AndAlso Not h.Restorable Then h.Changes &= Environment.NewLine & "(복원함)"
                         list.Add(h)
                     End While
                 End Using
@@ -1072,6 +1087,51 @@ ORDER BY ChangedAt DESC, Id DESC;")
         End Using
         Return list
     End Function
+
+    ''' <summary>삭제했고 아직 복원하지 않은 할 일 수.</summary>
+    Public Function DeletedTodoCount(projectId As Long, Optional dbPath As String = "") As Integer
+        Using c = OpenDb(dbPath)
+            Using k = NewCmd(c, $"SELECT COUNT(*) FROM TodoHistory h WHERE h.ProjectId = $p AND h.Action = '삭제' AND NOT {RestoredSql};")
+                Param(k, "$p", projectId)
+                Return Convert.ToInt32(k.ExecuteScalar())
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' 삭제 기록(historyId)의 내용 그대로 할 일을 다시 만든다 (내용 · 완료 여부 · 완료일 · 체크한 사람 이름).
+    ''' 이력에는 "등록 · 사유: 삭제한 할 일 복원 (원래 #번호)" 로 남는다. 이미 복원한 기록이면 오류.
+    ''' 설계변경 중이면 그 설계변경에 추가된 것으로 표시된다.
+    ''' </summary>
+    Public Sub RestoreTodo(historyId As Long, editorId As Long)
+        Using c = Database.Open(AppInfo.ProjectsDb)
+            Using tx = c.BeginTransaction()
+                Dim oldTodoId As Long
+                Using k = NewCmd(c, $"SELECT h.TodoId FROM TodoHistory h WHERE h.Id = $h AND h.Action = '삭제' AND NOT {RestoredSql};", tx)
+                    Param(k, "$h", historyId)
+                    Dim v = k.ExecuteScalar()
+                    If v Is Nothing OrElse v Is DBNull.Value Then
+                        Throw New InvalidOperationException("이미 복원했거나 복원할 수 없는 기록입니다.")
+                    End If
+                    oldTodoId = Convert.ToInt64(v)
+                End Using
+                SetEditor(c, tx, editorId, RestoreReason(oldTodoId))
+                Using k = NewCmd(c, "
+INSERT INTO Todos (ProjectId, Text, IsDone, DoneAt, DoneByName, SortOrder, DesignChangeId)
+SELECT h.ProjectId, h.OldText, COALESCE(h.OldIsDone, 0),
+       CASE WHEN h.OldIsDone = 1 THEN h.OldDoneAt END,
+       CASE WHEN h.OldIsDone = 1 THEN h.OldDoneByName END,
+       (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Todos WHERE ProjectId = h.ProjectId),
+       (SELECT Id FROM DesignChanges WHERE ProjectId = h.ProjectId AND ClosedAt IS NULL ORDER BY Id DESC LIMIT 1)
+FROM TodoHistory h WHERE h.Id = $h;", tx)
+                    Param(k, "$h", historyId)
+                    k.ExecuteNonQuery()
+                End Using
+                ClearEditor(c, tx)
+                tx.Commit()
+            End Using
+        End Using
+    End Sub
 
     Private Function DoneWord(v As String) As String
         Return If(v = "1", "완료", If(v = "0", "남음", ""))

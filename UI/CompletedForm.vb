@@ -28,6 +28,7 @@ Public Class CompletedForm
     Private ReadOnly gridRevisions As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly gridChanges As DataGridView = UiKit.MakeGrid(True)
     Private ReadOnly gridStatus As DataGridView = UiKit.MakeGrid(True)
+    Private ReadOnly gridTodoHistory As DataGridView = UiKit.MakeTodoHistoryGrid()
     Private ReadOnly detailHost As New Panel With {.Dock = DockStyle.Fill, .BackColor = Color.White}
     Private ReadOnly statusText As New ToolStripStatusLabel With {.Spring = True, .TextAlign = ContentAlignment.MiddleLeft}
     Private current As ProjectDetail
@@ -171,6 +172,7 @@ Public Class CompletedForm
         AddTab("리비전", gridRevisions)
         AddTab("설계변경", gridChanges)
         AddTab("상태 기록", gridStatus)
+        AddTab("할 일 이력", gridTodoHistory)
     End Sub
 
     Private Sub AddTab(caption As String, content As Control)
@@ -300,6 +302,8 @@ Public Class CompletedForm
             For Each h As StatusLine In Repo.ListStatusHistory(p.Id, db)
                 gridStatus.Rows.Add(h.StatusDate, h.ChangeText, h.ByName, h.Reason)
             Next
+
+            UiKit.FillTodoHistory(gridTodoHistory, Repo.ListTodoHistory(p.Id, 0, db))
 
             For Each g As DataGridView In {gridCompletions, gridLogs, gridTasks, gridTodos, gridPeople, gridPartners, gridRevisions, gridChanges, gridStatus}
                 g.ClearSelection()

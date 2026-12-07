@@ -594,6 +594,7 @@ Public Class MainForm
     Private ReadOnly cboTodoBy As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 170}
     Private ReadOnly lblChange As New Label With {.AutoSize = True, .ForeColor = Color.White, .BackColor = Color.FromArgb(&H9A, &H52, &H5), .Padding = New Padding(10, 6, 10, 6), .Margin = New Padding(0, 6, 0, 0), .Visible = False}
     Private colTodoCheck As DataGridViewCheckBoxColumn
+    Private btnTodoHistory As Button
     Private btnComplete As Button
     Private btnEditBasics As Button
     Private openChangeNo As String = ""
@@ -621,6 +622,9 @@ Public Class MainForm
         Dim b = UiKit.MakeButton("+ 할 일 추가", AddressOf OnAddTodo)
         b.Margin = New Padding(12, 8, 0, 0)
         head.Controls.Add(b)
+        btnTodoHistory = UiKit.MakeButton("할 일 변경 이력", AddressOf OnTodoHistory)
+        btnTodoHistory.Margin = New Padding(8, 8, 0, 0)
+        head.Controls.Add(btnTodoHistory)
         head.Controls.Add(New Label With {.Text = "체크한 사람", .AutoSize = True, .ForeColor = UiKit.Muted, .Margin = New Padding(20, 13, 6, 0)})
         cboTodoBy.Margin = New Padding(0, 9, 0, 0)
         head.Controls.Add(cboTodoBy)
@@ -644,6 +648,26 @@ Public Class MainForm
         Next
         gridTodos.ClearSelection()
         UiKit.FitHeight(gridTodos)
+
+        Dim deleted = 0
+        Try
+            deleted = Repo.DeletedTodoCount(projectId)
+        Catch ex As Exception
+            AppLog.Write("DeletedTodoCount", ex)
+        End Try
+        btnTodoHistory.Text = If(deleted = 0, "할 일 변경 이력", $"할 일 변경 이력 · 삭제 {deleted}건")
+        btnTodoHistory.ForeColor = If(deleted = 0, UiKit.Ink, UiKit.Accent)
+    End Sub
+
+    Private Sub OnTodoHistory(sender As Object, e As EventArgs)
+        If currentProjectId = 0 Then Return
+        Using f As New TodoHistoryForm(currentProjectId, currentTitle, people)
+            f.ShowDialog(Me)
+            If f.Changed Then
+                ShowDetail(currentProjectId)
+                statusText.Text = "삭제한 할 일을 복원했습니다. 변경 이력에 남았습니다."
+            End If
+        End Using
     End Sub
 
     Private Sub OnTodoClick(sender As Object, e As DataGridViewCellEventArgs)

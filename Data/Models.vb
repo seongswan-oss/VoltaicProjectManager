@@ -77,6 +77,12 @@ Public Class HistoryLine
     Public Property Reason As String = ""
     ''' <summary>바뀐 내용 (여러 줄: "내용: 이전 → 새").</summary>
     Public Property Changes As String = ""
+    ''' <summary>이력 줄 자체의 Id (할 일 복원에 사용).</summary>
+    Public Property HistoryId As Long
+    ''' <summary>어떤 할 일인지 (할 일 이력: 그 줄의 내용).</summary>
+    Public Property Subject As String = ""
+    ''' <summary>삭제 기록이고 아직 복원하지 않았으면 True.</summary>
+    Public Property Restorable As Boolean
 End Class
 
 Public Class ProjectBasics

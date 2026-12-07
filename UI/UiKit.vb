@@ -147,6 +147,34 @@ Public Module UiKit
         g.ClearSelection()
     End Sub
 
+    ''' <summary>할 일 이력 표 (프로젝트 전체용): 일시 · 처리 · 할 일 · 처리한 사람 · 사유 · 바뀐 내용.</summary>
+    Public Function MakeTodoHistoryGrid() As DataGridView
+        Dim g = MakeGrid(True)
+        AddTextColumn(g, "일시", 1, 132)
+        AddTextColumn(g, "처리", 1, 52)
+        AddTextColumn(g, "할 일", 30)
+        AddTextColumn(g, "처리한 사람", 1, 100)
+        AddTextColumn(g, "사유", 1, 150)
+        Dim changes = AddTextColumn(g, "바뀐 내용", 70)
+        changes.DefaultCellStyle.WrapMode = DataGridViewTriState.True
+        g.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells
+        Return g
+    End Function
+
+    ''' <summary>할 일 이력 채우기. 각 줄의 Tag = HistoryLine. 아직 복원 안 한 삭제 줄은 붉은 바탕.</summary>
+    Public Sub FillTodoHistory(g As DataGridView, lines As List(Of HistoryLine))
+        g.Rows.Clear()
+        For Each h As HistoryLine In lines
+            Dim i = g.Rows.Add(h.ChangedAt, h.Action, h.Subject, h.ByName, h.Reason, h.Changes)
+            Dim row = g.Rows(i)
+            row.Tag = h
+            Dim actionColor = If(h.Action = "삭제", ErrorRed, If(h.Action = "수정", Color.FromArgb(&H9A, &H52, &H5), If(h.Action = "체크", Color.FromArgb(&H1D, &H6B, &H60), Muted)))
+            row.Cells(1).Style.ForeColor = actionColor
+            If h.Restorable Then row.DefaultCellStyle.BackColor = Color.FromArgb(&HFD, &HEC, &HEC)
+        Next
+        g.ClearSelection()
+    End Sub
+
     ''' <summary>폴더·파일을 탐색기로 연다. 없으면 False.</summary>
     Public Function OpenInExplorer(target As String) As Boolean
         If String.IsNullOrWhiteSpace(target) Then Return False
